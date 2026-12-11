@@ -46,6 +46,16 @@ public:
         m_pen_near.store(near, std::memory_order_relaxed);
     }
 
+    /**
+     * @brief A shake of the hand, 0 to 1: surprise jumps to at least that and decays as any surprise does.
+     *        On the frame, as update() is.
+     */
+    void jolt(double amount)
+    {
+        m_surprise = std::max(m_surprise, std::clamp(amount, 0.0, 1.0));
+        m_out_surprise.store(m_surprise, std::memory_order_relaxed);
+    }
+
     /** @brief On the frame, every @p dt seconds. */
     void update(const OscControl& osc, double dt)
     {

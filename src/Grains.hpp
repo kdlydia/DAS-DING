@@ -40,6 +40,12 @@ class GrainCloud {
 public:
     static constexpr size_t k_grains = 8;
     static constexpr double k_longest = 0.35;
+    /** Pen speed (page widths a second) under which no grains start: holding still is silence. */
+    static constexpr double k_still_speed = 0.03;
+    /** Pen speed at which grains start at their full rate. */
+    static constexpr double k_full_speed = 0.4;
+    /** Seconds the pen's speed is smoothed over: a ring moves the pen in steps 11 times a second. */
+    static constexpr double k_motion_seconds = 0.15;
 
     GrainCloud(const std::filesystem::path& hrtf, std::vector<std::shared_ptr<const GlyphPen>> pens,
         std::shared_ptr<const Tendencies> tendencies, std::shared_ptr<const OscControl> osc, double rate, size_t block)
@@ -200,9 +206,24 @@ private:
                 touching = &now[i];
             }
         }
+        // Grains follow movement: their rate rises with how fast the pen moves, and none start while it holds still.
+        const double dt = static_cast<double>(n) / m_rate;
+        if (touching) {
+            if (m_was_touching) {
+                const double moved = std::hypot((touching->x - m_last_x) * k_tablet_aspect, touching->y - m_last_y) / dt;
+                m_speed += (moved - m_speed) * (1.0 - std::exp(-dt / k_motion_seconds));
+            } else {
+                m_speed = 0.0;
+            }
+            m_last_x = touching->x;
+            m_last_y = touching->y;
+        }
+        m_was_touching = touching != nullptr;
+        const double motion = std::clamp((m_speed - k_still_speed) / (k_full_speed - k_still_speed), 0.0, 1.0);
+
         const double level = m_osc ? m_osc->value(OscControl::index_of("grains_level")) : NAN;
         if (touching && (std::isnan(level) || level > 0.0)) {
-            m_phase += (8.0 + 22.0 * std::clamp(touching->pressure, 0.0, 1.0)) * static_cast<double>(n) / m_rate;
+            m_phase += (8.0 + 22.0 * std::clamp(touching->pressure, 0.0, 1.0)) * motion * dt;
             for (int spawned = 0; m_phase >= 1.0 && spawned < 4; ++spawned) {
                 spawn(touching->x, touching->y, touching->pressure);
                 m_phase -= 1.0;
@@ -258,6 +279,10 @@ private:
     bool m_sounding { false };
     std::atomic<bool> m_sounding_flag { false };
     double m_phase { 0.0 };
+    double m_speed { 0.0 };
+    double m_last_x { 0.5 };
+    double m_last_y { 0.5 };
+    bool m_was_touching { false };
     uint32_t m_seed { 2463534242U };
 };
 

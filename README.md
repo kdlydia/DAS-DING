@@ -157,7 +157,27 @@ When you lift the pen, the stroke's glyph still sings its syllable. `/grains/lev
 
 ## Painting with a ring
 
-Routes in `data/osc.json` can feed an air pen: `pen_x`, `pen_y` (0 … 1, y down, like the tablet) and, if you have something for it, `pen_pressure`. It paints glyphs and grains the way the tablet's pen does. The file already routes ring 1's tilt from `/ring/1/acc x y z` (±0.7 g) to the air pen, and to `hand_x`/`hand_y` for the tendencies. If the bridge sends another address or scale, change those four lines and save.
+Routes in `data/osc.json` can feed an air pen: `pen_x`, `pen_y` (0 … 1, y down, like the tablet) and, if you have something for it, `pen_pressure`. It paints glyphs and grains the way the tablet's pen does. The file routes ring 1's tilt from `/ring/1/acc x y z` (±0.7 g) to the air pen and to `hand_x`/`hand_y` for the tendencies, and its touch from `/ring/1/touch 1|0` to `pen_pressure`. If the sender uses another address or scale, change those lines and save.
+
+The ring's OSC comes from either sender, one at a time (a ring takes one connection):
+
+- `ring_direct` (next to this folder): MayaFlux reads the ring over Bluetooth LE through mf_blelink and sends the OSC itself.
+- `tools/ring_bridge.py`: the same in Python, with a CSV log of every reading.
+
+A short touch, under 0.35 s, is a tap: it plays the last answer again and draws nothing. A shake, a reading more than 0.6 g away from gravity, raises the tendencies' surprise, so the next answer jumps more and grains scatter wider. A glyph is sung higher the higher it sits on the page, one octave from bottom to top around 210 Hz.
+
+### Presets
+
+`data/presets/` holds other route files. Copy one over `data/osc.json` and it applies within a second:
+
+| Preset | Tilt | Touch |
+|---|---|---|
+| `paint` | moves the pen | pen down: grains while held, a glyph when let go |
+| `larynx` | the buzz's pitch, 110 to 330 Hz | voices the buzz |
+| `paint_larynx` | both of the above | both |
+| `space` | pen, and where the answers sound round the head | pen down |
+| `character` | how fast and how jumpy the next answer is | breathy |
+| `register` | the next answer's pitch (±12 semitones) and loudness | whisper |
 
 Pen-down in the air:
 
@@ -165,6 +185,18 @@ Pen-down in the air:
 - Without it, **fast = ink, slow = travel**: moving faster than 0.3 tablet widths a second starts a stroke, and 0.3 s slower than 0.15 lifts it. Move slowly to get to the next stroke's start. Faster strokes are louder. The thresholds are `k_air_on`, `k_air_off` and `k_air_still` in `src/user_project.hpp`.
 
 The tilt is smoothed over 0.1 s, and speed is measured between two smoothings (0.1 s and 0.3 s), so a ring's jitter doesn't read as drawing. Strokes drop the points where the pen came to rest before snapping to a glyph. Tested with tilt sent over OSC with ±0.02 g of jitter: all seven strokes came out right, and long jittery stillness drew nothing. Not yet tried with Cédric's real rings. `/pen/x`, `/pen/y` and `/pen/pressure` can also be sent directly.
+
+## Sources
+
+- MayaFlux: https://github.com/MayaFlux/MayaFlux, projects made with Weave: https://github.com/MayaFlux/Weave
+- VocalTractLab and its JD3 speaker: https://github.com/TUD-STKS/VocalTractLab-dev
+- NKOAPP, whose idea Nonsense plays live: https://github.com/hogobogobogo/NKOAPP
+- SwiftF0, the pitch lane's network: https://github.com/lars76/swift-f0
+- Praat, which the formant reading follows (Burg LPC): https://github.com/praat/praat.github.io
+- LibRing, the ring's firmware and its Bluetooth data: https://github.com/mitmedialab/LibRing
+- mf_blelink, Bluetooth LE devices in MayaFlux (used by `ring_direct`): https://github.com/kdlydia/mf_blelink
+- bleak, Bluetooth LE in Python (used by `tools/ring_bridge.py`): https://github.com/hbldh/bleak
+- KEMAR head-related responses (binaural answers): see the citation under "Binaural answers"
 
 ## Needs
 

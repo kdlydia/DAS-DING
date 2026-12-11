@@ -78,6 +78,12 @@ public:
         return static_cast<size_t>(std::ranges::find(k_settings, setting) - k_settings.begin());
     }
 
+    /**
+     * @brief The largest shake heard since the last call, and forget it: for any address ending in /acc
+     *        with x y z in g, how far the reading's size is from 1 g, the size of gravity at rest.
+     */
+    [[nodiscard]] double take_jolt() { return m_state->jolt.exchange(0.0, std::memory_order_relaxed); }
+
     /** @brief How many /space/replay messages have come. */
     [[nodiscard]] size_t replays() const { return m_state->replays.load(std::memory_order_relaxed); }
 
@@ -178,6 +184,8 @@ private:
         std::map<std::string, Heard> heard;
         std::atomic<size_t> not_osc { 0 };
         std::atomic<size_t> replays { 0 };
+        /// The largest shake heard since it was last taken: how far a /…/acc x y z reading's size is from 1 g.
+        std::atomic<double> jolt { 0.0 };
         /** Set before the endpoint opens, read only on the network thread after. */
         std::shared_ptr<GlyphPen> pen;
 
@@ -217,6 +225,16 @@ private:
             auto& heard = s.heard[osc->address];
             ++heard.count;
             heard.last = arguments(*osc);
+        }
+        if (osc->address.ends_with("/acc")) {
+            const auto x = osc->get_float(0);
+            const auto y = osc->get_float(1);
+            const auto z = osc->get_float(2);
+            if (x && y && z) {
+                const double shake = std::abs(std::sqrt(double(*x) * *x + double(*y) * *y + double(*z) * *z) - 1.0);
+                double held = s.jolt.load(std::memory_order_relaxed);
+                while (shake > held && !s.jolt.compare_exchange_weak(held, shake, std::memory_order_relaxed)) { }
+            }
         }
         if (osc->address == "/glyph/pen") {
             if (s.pen) {

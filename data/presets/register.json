@@ -1,0 +1,50 @@
+{
+  "port": 9000,
+  "routes": [
+    {
+      "address": "/ring/1/acc",
+      "arg": 0,
+      "setting": "hand_x",
+      "in_lo": -0.7,
+      "in_hi": 0.7,
+      "out_lo": 0,
+      "out_hi": 1
+    },
+    {
+      "address": "/ring/1/acc",
+      "arg": 1,
+      "setting": "hand_y",
+      "in_lo": -0.7,
+      "in_hi": 0.7,
+      "out_lo": 1,
+      "out_hi": 0
+    },
+    {
+      "address": "/ring/1/acc",
+      "arg": 1,
+      "setting": "pitch",
+      "in_lo": -0.7,
+      "in_hi": 0.7,
+      "out_lo": -12,
+      "out_hi": 12
+    },
+    {
+      "address": "/ring/1/acc",
+      "arg": 0,
+      "setting": "pressure",
+      "in_lo": -0.7,
+      "in_hi": 0.7,
+      "out_lo": 4000,
+      "out_hi": 16000
+    },
+    {
+      "address": "/ring/1/touch",
+      "arg": 0,
+      "setting": "glottis",
+      "in_lo": 0,
+      "in_hi": 1,
+      "out_lo": 1,
+      "out_hi": 3
+    }
+  ]
+}

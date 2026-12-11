@@ -1,9 +1,50 @@
 {
   "port": 9000,
   "routes": [
-    { "address": "/ring/1/acc", "arg": 0, "setting": "pen_x",  "in_lo": -0.7, "in_hi": 0.7, "out_lo": 0, "out_hi": 1 },
-    { "address": "/ring/1/acc", "arg": 1, "setting": "pen_y",  "in_lo": -0.7, "in_hi": 0.7, "out_lo": 0, "out_hi": 1 },
-    { "address": "/ring/1/acc", "arg": 0, "setting": "hand_x", "in_lo": -0.7, "in_hi": 0.7, "out_lo": 0, "out_hi": 1 },
-    { "address": "/ring/1/acc", "arg": 1, "setting": "hand_y", "in_lo": -0.7, "in_hi": 0.7, "out_lo": 1, "out_hi": 0 }
+    {
+      "address": "/ring/1/acc",
+      "arg": 0,
+      "setting": "pen_x",
+      "in_lo": -1.0,
+      "in_hi": 1.0,
+      "out_lo": 0,
+      "out_hi": 1
+    },
+    {
+      "address": "/ring/1/acc",
+      "arg": 1,
+      "setting": "pen_y",
+      "in_lo": -1.0,
+      "in_hi": 1.0,
+      "out_lo": 0,
+      "out_hi": 1
+    },
+    {
+      "address": "/ring/1/acc",
+      "arg": 0,
+      "setting": "hand_x",
+      "in_lo": -1.0,
+      "in_hi": 1.0,
+      "out_lo": 0,
+      "out_hi": 1
+    },
+    {
+      "address": "/ring/1/acc",
+      "arg": 1,
+      "setting": "hand_y",
+      "in_lo": -1.0,
+      "in_hi": 1.0,
+      "out_lo": 1,
+      "out_hi": 0
+    },
+    {
+      "address": "/ring/1/touch",
+      "arg": 0,
+      "setting": "pen_pressure",
+      "in_lo": 0,
+      "in_hi": 1,
+      "out_lo": 0,
+      "out_hi": 0.8
+    }
   ]
 }

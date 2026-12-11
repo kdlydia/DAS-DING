@@ -1,0 +1,23 @@
+{
+  "port": 9000,
+  "routes": [
+    {
+      "address": "/ring/1/acc",
+      "arg": 1,
+      "setting": "buzz_pitch",
+      "in_lo": -0.7,
+      "in_hi": 0.7,
+      "out_lo": 110,
+      "out_hi": 330
+    },
+    {
+      "address": "/ring/1/touch",
+      "arg": 0,
+      "setting": "buzz_level",
+      "in_lo": 0,
+      "in_hi": 1,
+      "out_lo": 0,
+      "out_hi": 0.6
+    }
+  ]
+}

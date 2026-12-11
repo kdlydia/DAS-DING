@@ -13,6 +13,7 @@
 #include "Grains.hpp"
 #include "Nonsense.hpp"
 #include "OscControl.hpp"
+#include "Sketch.hpp"
 #include "Tendencies.hpp"
 #include "OvertoneLadder.hpp"
 #include "Takes.hpp"
@@ -76,8 +77,22 @@ using namespace MayaFlux::Journal;
 /** Run OvertoneLadder on the trainer's six takes at start, as the 7 Dec version did. */
 inline constexpr bool k_ladders_at_start = false;
 
-/** Answers placed around the head for headphones (left on 0, right on 1); false plays them plainly on both. */
-inline constexpr bool k_binaural_answers = true;
+/**
+ * Answers placed around the head for headphones (left on 0, right on 1), each copied into the binaural
+ * engine. False plays them through a tap on their own Voiced lane, read where it lies, on both outputs:
+ * no copy, and the tap can be looped, turned round or given a time map in Voiced, which a replay keeps.
+ */
+inline constexpr bool k_binaural_answers = false;
+
+/** Longest stretch loaded of a trainer take (a held vowel) and of the karaoke take, in seconds. */
+inline constexpr double k_take_seconds = 10.0;
+inline constexpr double k_karaoke_seconds = 20.0;
+
+/** Longest stretch the grains are cut from, in seconds: a phrase is at most 8 s, the karaoke take is cut to this. */
+inline constexpr double k_grain_seconds = 8.0;
+
+/** Lanes made while it runs (phrases, answers, karaoke answers) kept in Voiced; the oldest go first. */
+inline constexpr size_t k_lanes_kept = 16;
 
 /**
  * The air pen's pen-down when nothing is routed to pen_pressure: moving faster than k_air_on
@@ -87,8 +102,27 @@ inline constexpr double k_air_on = 0.3;
 inline constexpr double k_air_off = 0.15;
 inline constexpr double k_air_still = 0.3;
 
-/** The pitch glyphs are sung around, in Hz. */
+/**
+ * The air pen follows tilt relative to where the hand has rested over this many seconds, so it
+ * stays on the page however the ring is worn and drifts back to the middle when the hand holds
+ * still. 0 reads tilt as an absolute place on the page instead.
+ */
+inline constexpr double k_air_recentre_seconds = 3.0;
+
+/** How far a change of tilt moves the recentred pen: 2.5 takes about 0.4 g of tilt from the middle to an edge. */
+inline constexpr double k_air_gain = 2.5;
+
+/** The pitch glyphs are sung around, in Hz: a stroke in the middle of the page. */
 inline constexpr double k_glyph_f0 = 210.0;
+
+/** Octaves from a stroke at the bottom of the page to one at the top: higher strokes sing higher. */
+inline constexpr double k_glyph_octaves = 1.0;
+
+/** A touch of the ring (pen_pressure routed) shorter than this is a tap: it replays the last answer and draws nothing. */
+inline constexpr double k_tap_seconds = 0.35;
+
+/** A ring reading whose size is this far from 1 g is a shake: surprise jumps, so answers jump and grains scatter. */
+inline constexpr double k_shake_g = 0.6;
 
 /** Output channels the buzz plays on: both, for a speaker that takes either. */
 inline constexpr std::array<uint32_t, 2> k_buzz_channels { 0, 1 };
@@ -248,6 +282,9 @@ struct Session {
     std::shared_ptr<GlyphPen> tablet_pen = std::make_shared<GlyphPen>();
     std::shared_ptr<GlyphPen> osc_pen = std::make_shared<GlyphPen>();
     std::shared_ptr<GlyphPen> air_pen = std::make_shared<GlyphPen>();
+    /** The pens' ink in a window of its own. Frame thread only. */
+    std::shared_ptr<Sketch> sketch;
+    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
     std::shared_ptr<class AirPen> air;
     /** The glyph voice, made on the worker at the first glyph; one glyph sings at a time. */
     std::shared_ptr<std::unique_ptr<GlyphVoice>> glyph_voice = std::make_shared<std::unique_ptr<GlyphVoice>>();
@@ -259,10 +296,13 @@ struct Session {
     std::vector<std::vector<double>> glyphs_sung;
     std::chrono::steady_clock::time_point tended = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point pictured = std::chrono::steady_clock::now();
-    /** The last answer, played again by /space/replay; at start, the karaoke take's first answer. */
-    std::mutex last_mutex;
-    std::vector<double> last_answer;
+    /** The last answer's lane, played again by /space/replay or a tap of the ring; at start, the karaoke take's first answer. Frame thread only. */
+    std::shared_ptr<Yantra::Common::AudioSource> last_answer;
+    /** Lanes made while running, oldest first, at most k_lanes_kept. Frame thread only. */
+    std::deque<std::shared_ptr<Yantra::Common::AudioSource>> made;
     size_t replays_seen = 0;
+    /** Taps of the air pen already answered by a replay. Frame thread only. */
+    size_t taps_seen = 0;
     std::vector<std::shared_ptr<Buffers::AudioBuffer>> ears;
     /** Phrases waiting for the worker, and whether it is busy. Frame thread only. */
     std::deque<std::vector<double>> waiting;
@@ -282,12 +322,13 @@ struct Session {
      * crashed in ShaderFoundry::release_command).
      */
     std::mutex pending_mutex;
-    std::vector<std::pair<std::shared_ptr<Kakshya::DynamicSoundStream>, std::string>> pending;
+    std::vector<std::tuple<std::shared_ptr<Kakshya::DynamicSoundStream>, std::string, bool>> pending;
 
-    void post(std::shared_ptr<Kakshya::DynamicSoundStream> stream, std::string name)
+    /** @param answer An answer: kept with the lanes made, and the last answer while there is none. */
+    void post(std::shared_ptr<Kakshya::DynamicSoundStream> stream, std::string name, bool answer = false)
     {
         const std::scoped_lock lock(pending_mutex);
-        pending.emplace_back(std::move(stream), std::move(name));
+        pending.emplace_back(std::move(stream), std::move(name), answer);
     }
 
     /** @brief Add what was posted. Call on the frame. */
@@ -298,8 +339,24 @@ struct Session {
             const std::scoped_lock lock(pending_mutex);
             taken.swap(pending);
         }
-        for (auto& [stream, name] : taken) {
-            voiced->add(stream, name);
+        for (auto& [stream, name, answer] : taken) {
+            auto source = voiced->add(stream, name);
+            if (answer) {
+                keep(source);
+                if (!last_answer) {
+                    last_answer = source;
+                }
+            }
+        }
+    }
+
+    /** @brief Hold a lane made while running, letting go of the oldest past k_lanes_kept. On the frame. */
+    void keep(std::shared_ptr<Yantra::Common::AudioSource> source)
+    {
+        made.push_back(std::move(source));
+        // Voiced holds a source from a frame after add(), and refuses to remove one before: try again next time.
+        while (made.size() > k_lanes_kept && made.front() != last_answer && voiced->remove(made.front())) {
+            made.pop_front();
         }
     }
 
@@ -328,7 +385,8 @@ inline std::vector<Take> read_takes(const fs::path& folder)
             MF_WARN(Component::USER, Context::FileIO, "Skipping {}: {}", dir.string(), json.last_error());
             continue;
         }
-        auto you = get_io_manager()->load_audio_bounded((dir / "you.wav").string(), Config::get_sample_rate() * 30, true);
+        auto you = get_io_manager()->load_audio_bounded((dir / "you.wav").string(),
+            static_cast<uint32_t>(Config::get_sample_rate() * k_take_seconds), true);
         if (!you) {
             MF_WARN(Component::USER, Context::FileIO, "Skipping {}: you.wav did not load", dir.string());
             continue;
@@ -432,19 +490,48 @@ inline void answer_karaoke(std::weak_ptr<Session> weak, std::shared_ptr<Kakshya:
             auto sung = sing(op, karaoke);
             print_answer("karaoke", who.name, op.last_record());
             if (auto session = weak.lock(); session && !stop->load()) {
-                {
-                    const std::scoped_lock lock(session->last_mutex);
-                    if (session->last_answer.empty()) {
-                        session->last_answer = sung;
-                    }
-                }
                 session->post(to_stream(sung),
-                    std::format("karaoke · {} · {}", who.name, first_words(op.last_record().spelled, 6)));
+                    std::format("karaoke · {} · {}", who.name, first_words(op.last_record().spelled, 6)), true);
             }
         } catch (const std::exception& e) {
             MF_ERROR(Component::USER, Context::Worker, "Nonsense ({}) on the karaoke take: {}", who.name, e.what());
         }
     }
+}
+
+/**
+ * @brief Play an answer's lane through its first tap, made on first use over the whole lane, on both
+ * outputs and once through. The stream is read where it lies. A tap edited in Voiced (stretch, loop,
+ * direction, time map) plays as edited. Stops listening until it has sounded. On the frame.
+ */
+inline void play_lane(Session& session, const std::shared_ptr<Yantra::Common::AudioSource>& source)
+{
+    if (!source || source->length < 2) {
+        return;
+    }
+    if (source->taps.empty()) {
+        const auto tap = source->add_tap({ 0, source->length });
+        if (!tap) {
+            return;
+        }
+        source->loop_tap(*tap, false);
+        source->route_tap(*tap, 1, true);
+    }
+    source->play_tap(0);
+    const double seconds = static_cast<double>(source->length) / std::max(source->rate, 1.0) / std::max(std::abs(source->speed), 0.1);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(seconds + 0.4));
+    session.deaf_until->store(until.time_since_epoch().count());
+}
+
+/** @brief The last answer again: through its tap, as edited in Voiced, or copied into the binaural engine. On the frame. */
+inline void replay(Session& session);
+
+/** @brief The samples of a lane, copied out for the binaural engine. */
+inline std::vector<double> samples_of(const Yantra::Common::AudioSource& source)
+{
+    std::vector<double> out(source.length, 0.0);
+    source.stream->get_channel_frames(std::span<double>(out), 0, 0);
+    return out;
 }
 
 /** @brief Play an answer, binaurally or on both outputs, and stop listening until it has sounded. */
@@ -464,6 +551,18 @@ inline void play(Session& session, const std::vector<double>& samples)
     const auto sounds = std::chrono::duration<double>(static_cast<double>(samples.size()) / Config::get_sample_rate() + 0.4);
     const auto until = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::nanoseconds>(sounds);
     session.deaf_until->store(until.time_since_epoch().count());
+}
+
+inline void replay(Session& session)
+{
+    if (!session.last_answer) {
+        return;
+    }
+    if (k_binaural_answers) {
+        play(session, samples_of(*session.last_answer));
+    } else {
+        play_lane(session, session.last_answer);
+    }
 }
 
 /**
@@ -523,17 +622,19 @@ inline void tend(const std::shared_ptr<Session>& s)
         if (!a.osc.empty()) {
             MF_PRINT("    OSC:{}", a.osc);
         }
-        play(*s, a.sung);
-        {
-            const std::scoped_lock lock(s->last_mutex);
-            s->last_answer = a.sung;
-        }
         if (s->grains) {
             s->grains->set_material(a.phrase);
             MF_PRINT("    grains now come from phrase {}", n);
         }
-        s->voiced->add(to_stream(a.phrase), std::format("phrase {} · you", n));
-        s->voiced->add(to_stream(a.sung), std::format("phrase {} · {} · {}", n, a.character, first_words(a.record.spelled, 6)));
+        s->keep(s->voiced->add(to_stream(a.phrase), std::format("phrase {} · you", n)));
+        auto answer = s->voiced->add(to_stream(a.sung), std::format("phrase {} · {} · {}", n, a.character, first_words(a.record.spelled, 6)));
+        s->last_answer = answer;
+        s->keep(answer);
+        if (k_binaural_answers) {
+            play(*s, a.sung);
+        } else {
+            play_lane(*s, answer);
+        }
     }
 
     if (!s->answering && !s->waiting.empty()) {
@@ -641,10 +742,21 @@ class AirPen {
 public:
     void update(const OscControl& osc, double dt, GlyphPen& pen)
     {
-        const double x = osc.value(OscControl::index_of("pen_x"));
-        const double y = osc.value(OscControl::index_of("pen_y"));
+        double x = osc.value(OscControl::index_of("pen_x"));
+        double y = osc.value(OscControl::index_of("pen_y"));
         if (std::isnan(x) || std::isnan(y) || dt <= 0.0) {
             return;
+        }
+        if (k_air_recentre_seconds > 0.0) {
+            if (std::isnan(m_rest_x)) {
+                m_rest_x = x;
+                m_rest_y = y;
+            }
+            const double follow = 1.0 - std::exp(-dt / k_air_recentre_seconds);
+            m_rest_x += (x - m_rest_x) * follow;
+            m_rest_y += (y - m_rest_y) * follow;
+            x = 0.5 + (x - m_rest_x) * k_air_gain;
+            y = 0.5 + (y - m_rest_y) * k_air_gain;
         }
         // Two smoothings, 0.1 s and 0.3 s: the pen follows the fast one, and the gap between
         // them is the speed. A ring's tilt jitters, and jitter moves neither far, so it never
@@ -663,8 +775,15 @@ public:
 
         const double pressure = osc.value(OscControl::index_of("pen_pressure"));
         if (!std::isnan(pressure)) {
-            m_down = pressure > 0.05;
-            pen.frame(m_x, m_y, std::clamp(pressure, 0.0, 1.0), m_down);
+            const bool down = pressure > 0.05;
+            m_held = down ? (m_down ? m_held + dt : 0.0) : m_held;
+            pen.frame(m_x, m_y, std::clamp(pressure, 0.0, 1.0), down);
+            if (m_down && !down && m_held < k_tap_seconds) {
+                // A tap, not a stroke: drop what it drew, and count it for a replay.
+                while (pen.take()) { }
+                ++m_taps;
+            }
+            m_down = down;
             return;
         }
         if (!m_down && speed > k_air_on) {
@@ -680,9 +799,16 @@ public:
         pen.frame(m_x, m_y, 0.4 + 0.6 * std::clamp(speed / 1.5, 0.0, 1.0), m_down);
     }
 
+    /** @brief Taps so far: touches shorter than k_tap_seconds. */
+    [[nodiscard]] size_t taps() const { return m_taps; }
+
 private:
     double m_x { NAN };
     double m_y { NAN };
+    double m_held { 0.0 };
+    size_t m_taps { 0 };
+    double m_rest_x { NAN };
+    double m_rest_y { NAN };
     double m_slow_x { NAN };
     double m_slow_y { NAN };
     double m_still { 0.0 };
@@ -709,13 +835,24 @@ inline void start_grains(const std::shared_ptr<Session>& session)
     }
 }
 
+/** @brief The pitch a glyph is sung around: higher on the page, higher in pitch. */
+inline double glyph_f0(const Glyph& glyph)
+{
+    double y = 0.0;
+    for (const auto& place : glyph.places) {
+        y += place[1] / static_cast<double>(glyph.places.size());
+    }
+    const double height = 1.0 - std::clamp(y, 0.0, 1.0); // the page's y runs downwards
+    return k_glyph_f0 * std::exp2((height - 0.5) * k_glyph_octaves);
+}
+
 /** @brief On the frame: snap finished strokes to glyphs, sing one at a time on a worker, play what was sung. */
 inline void paint(const std::shared_ptr<Session>& s)
 {
     for (const auto& pen : { s->tablet_pen, s->osc_pen, s->air_pen }) {
         while (auto stroke = pen->take()) {
             auto glyph = classify(*stroke);
-            MF_PRINT("glyph {} {} · {:.2f} s · pressure {:.2f}", glyph.mark, glyph.name, glyph.seconds, glyph.pressure);
+            MF_PRINT("glyph {} {} · {:.2f} s · pressure {:.2f} · {:.0f} Hz", glyph.mark, glyph.name, glyph.seconds, glyph.pressure, glyph_f0(glyph));
             if (s->glyphs_waiting.size() < 4) {
                 s->glyphs_waiting.push_back(std::move(glyph));
             }
@@ -742,7 +879,7 @@ inline void paint(const std::shared_ptr<Session>& s)
                 if (!*voice) {
                     *voice = std::make_unique<GlyphVoice>(NonsenseConfig {}.library, VTL_SPEAKER);
                 }
-                out = (*voice)->sing(glyph, static_cast<double>(Config::get_sample_rate()), k_glyph_f0);
+                out = (*voice)->sing(glyph, static_cast<double>(Config::get_sample_rate()), glyph_f0(glyph));
                 MF_PRINT("    sung {} {}", glyph.mark, (*voice)->spelled(glyph));
             } catch (const std::exception& e) {
                 MF_ERROR(Component::USER, Context::Worker, "Glyph {}: {}", glyph.name, e.what());
@@ -812,6 +949,8 @@ void compose()
                                  session->voiced = std::make_shared<Yantra::Voiced::VoicedWorkflow>(
                                      get_scheduler(), get_buffer_manager(), options);
                                  session->voiced->show();
+                                 session->sketch = std::make_shared<Sketch>(std::vector<std::shared_ptr<const GlyphPen>> {
+                                     session->tablet_pen, session->osc_pen, session->air_pen });
                                  schedule_metro(0.05, [weak = std::weak_ptr<Session>(session)] {
                                      if (auto s = weak.lock(); s && s->voiced) {
                                          s->add_posted();
@@ -834,11 +973,23 @@ void compose()
                                              }
                                          }
                                          paint(s);
+                                         if (s->sketch) {
+                                             s->sketch->update(std::chrono::duration<double>(std::chrono::steady_clock::now() - s->started).count());
+                                         }
                                          if (s->osc && s->osc->replays() != s->replays_seen) {
                                              s->replays_seen = s->osc->replays();
-                                             const std::scoped_lock lock(s->last_mutex);
-                                             if (!s->last_answer.empty()) {
-                                                 play(*s, s->last_answer);
+                                             replay(*s);
+                                         }
+                                         if (s->air && s->air->taps() != s->taps_seen) {
+                                             s->taps_seen = s->air->taps();
+                                             MF_PRINT("tap: {}", s->last_answer ? "the last answer again" : "no answer yet");
+                                             replay(*s);
+                                         }
+                                         if (s->osc) {
+                                             if (const double shake = s->osc->take_jolt(); shake > k_shake_g) {
+                                                 const double amount = std::clamp(0.5 + (shake - k_shake_g), 0.5, 1.0);
+                                                 s->tendencies->jolt(amount);
+                                                 MF_PRINT("shake {:.2f} g: surprise {:.2f}", shake, amount);
                                              }
                                          }
                                          if (s->buzzing->load(std::memory_order_relaxed) || (s->grains && s->grains->sounding())) {
@@ -856,11 +1007,14 @@ void compose()
                                  }
 
                                  const auto karaoke_path = fs::path(VTL_TAKES).parent_path().parent_path() / "audio" / "karaoke2.wav";
-                                 auto karaoke = get_io_manager()->load_audio_bounded(karaoke_path.string(), Config::get_sample_rate() * 30, true);
+                                 auto karaoke = get_io_manager()->load_audio_bounded(karaoke_path.string(),
+                                     static_cast<uint32_t>(Config::get_sample_rate() * k_karaoke_seconds), true);
                                  if (karaoke) {
                                      session->voiced->add(karaoke, "karaoke · you");
                                      if (session->grains) {
-                                         std::vector<double> voice(karaoke->get_num_frames(), 0.0);
+                                         std::vector<double> voice(std::min<uint64_t>(karaoke->get_num_frames(),
+                                                                       static_cast<uint64_t>(Config::get_sample_rate() * k_grain_seconds)),
+                                             0.0);
                                          karaoke->get_channel_frames(std::span<double>(voice), 0, 0);
                                          session->grains->set_material(std::move(voice));
                                      }
