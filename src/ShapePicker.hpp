@@ -18,7 +18,7 @@
 /**
  * @file ShapePicker.hpp
  * @brief Tongue and lip shapes that lift one harmonic of a sung drone at a time, checked by
- *        rendering them: the overtone trainer's picker (nkoapp/overtone overtones.py, design.py).
+ *        rendering them: the overtone trainer's picker (vtl-kit/overtone overtones.py, design.py).
  *
  * The library is 5689 JD3 tract shapes with their transfer functions to 4.3 kHz
  * (library.py). For a drone at f0 the picker

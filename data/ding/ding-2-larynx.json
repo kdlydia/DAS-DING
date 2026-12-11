@@ -5,8 +5,8 @@
       "address": "/ring/1/acc",
       "arg": 1,
       "setting": "buzz_pitch",
-      "in_lo": -0.7,
-      "in_hi": 0.7,
+      "in_lo": -1.05,
+      "in_hi": 0.45,
       "out_lo": 110,
       "out_hi": 330
     },

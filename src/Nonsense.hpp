@@ -13,14 +13,14 @@
 
 /**
  * @file Nonsense.hpp
- * @brief A Yantra transformer in the manner of NKOAPP: the melody and loudness of what it is
+ * @brief A Yantra transformer: the melody and loudness of what it is
  *        given, sung by VocalTractLab through a mouth that wanders between shapes at random.
  *
- * As NKOAPP does, it follows the pitch and loudness of the take every 2.5 ms, holds the last
+ * It follows the pitch and loudness of the take every 2.5 ms, holds the last
  * pitch where nothing is pitched, turns loudness into lung pressure, and moves the tract
  * between random targets. The targets are drawn from the overtone trainer's library of 5689
  * open JD3 shapes (or JD3's 15 vowels), so the mouth never closes and fast rates do not clip
- * as NKOAPP's random targets did. With no rate given, it moves about twice per syllable it
+ * as fully random targets would. With no rate given, it moves about twice per syllable it
  * hears, so the answer keeps the take's rhythm as well as its melody.
  */
 
@@ -41,7 +41,7 @@ struct NonsenseConfig : MayaFlux::Yantra::TransformerConfig {
     double pitch_ratio { 1.0 };
     /** JD3 glottis shape: modal, pressed, breathy, hoarse or hoarse2. */
     std::string glottis { "modal" };
-    /** Lung pressure at the loudest moment, dPa. NKOAPP's speech gives about 10000 to 16000. */
+    /** Lung pressure at the loudest moment, dPa. Recorded speech gives about 10000 to 16000. */
     double pressure { 12000.0 };
     /** dB below the loudest moment at which the lungs stop pushing. */
     double range_db { 30.0 };
@@ -193,7 +193,7 @@ protected:
             output.facets.set(std::move(record));
             return output;
         }
-        // Where nothing is pitched the last pitch holds, as NKOAPP does; before the first, the first.
+        // Where nothing is pitched the last pitch holds; before the first, the first.
         double last = median_f0;
         for (double v : smooth) {
             if (!std::isnan(v)) {

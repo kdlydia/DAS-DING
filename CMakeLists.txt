@@ -104,10 +104,10 @@ include(cmake/mayaflux)
 # ============================================================================
 # VocalTractLab backend
 # ============================================================================
-# libVocalTractLabApi.so is built by hand in nkoapp (see nkoapp/README.md, "VTL backend").
+# libVocalTractLabApi.so is built by hand in vtl-kit (VocalTractLab's backend).
 # It has no SONAME, so it is linked by name and found through the build rpath.
 
-set(VTL_ROOT "${CMAKE_SOURCE_DIR}/../nkoapp" CACHE PATH "nkoapp folder holding vtl-build/ and VocalTractLab-dev/")
+set(VTL_ROOT "${CMAKE_SOURCE_DIR}/../vtl-kit" CACHE PATH "folder holding vtl-build/ and VocalTractLab-dev/")
 cmake_path(ABSOLUTE_PATH VTL_ROOT NORMALIZE)
 
 add_library(VocalTractLabApi SHARED IMPORTED)

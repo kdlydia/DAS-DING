@@ -6,8 +6,8 @@
 keys
     up / down     move
     enter         start or stop the program under the cursor, or switch to the mode under it
-    1 .. 9        switch to that mode
-    d  r  g       start or stop das-ding, ring, grains
+    1 .. 8        try one of the experiences in data/ding/show (starts what it needs, stops the rest)
+    a .. z        start or stop the program with that key (listed on screen)
     q             quit, stopping what ding started
 
 modes are the route files in data/ding (ding-N-name.json), described in data/ding/modes.
@@ -47,9 +47,39 @@ def read_programs():
     programs = []
     for line in (DING / "programs").read_text().splitlines():
         if line.strip() and not line.startswith("#"):
-            name, folder, command = line.split(None, 2)
-            programs.append({"name": name, "dir": (HERE / folder).resolve(), "cmd": command, "proc": None})
+            key, name, folder, command, note = [part.strip() for part in line.split("|")]
+            programs.append({"key": key, "name": name, "dir": (HERE / folder).resolve(), "cmd": command,
+                             "note": note, "proc": None})
     return programs
+
+
+def read_show():
+    entries = []
+    path = DING / "show"
+    if path.exists():
+        for line in path.read_text().splitlines():
+            if line.strip() and not line.startswith("#"):
+                key, name, needs, mode, note = [part.strip() for part in line.split("|")]
+                entries.append({"key": key, "name": name, "needs": needs.split(), "mode": None if mode == "-" else mode,
+                                "note": note})
+    return entries
+
+
+def ring_state():
+    """What the ring reader last said: connected and how fast, or still looking."""
+    try:
+        lines = (LOGS / "ring.log").read_text(errors="replace").splitlines()
+    except OSError:
+        return "starting"
+    for line in reversed(lines):
+        if "] tilt " in line:
+            words = line.split()
+            state = words[words.index("tilt") + 1] if "tilt" in words else ""
+            rate = next((w for w in words if w.endswith("/s")), "")
+            if state == "open":
+                return f"connected, {rate}"
+            return "looking for the ring. touch it until its display lights up"
+    return "looking for the ring. touch it until its display lights up"
 
 
 def environment():
@@ -81,6 +111,13 @@ def running(program):
     return program["proc"] is not None and program["proc"].poll() is None
 
 
+def built(program):
+    first = program["cmd"].split()[0]
+    if "/" in first:
+        return (program["dir"] / first).exists()
+    return shutil.which(first) is not None
+
+
 def start(program, env):
     LOGS.mkdir(parents=True, exist_ok=True)
     log = open(LOGS / f"{program['name']}.log", "w")
@@ -106,22 +143,33 @@ def stop(program):
     program["proc"] = None
 
 
-def draw(screen, programs, modes, cursor, mode, message):
+def draw(screen, programs, modes, cursor, mode, message, show=(), picked=None):
     screen.erase()
     height, width = screen.getmaxyx()
     put = lambda y, x, text, attr=0: screen.addnstr(y, x, text, max(0, width - x - 1), attr) if y < height - 1 else None
     put(0, 1, "ding", curses.A_BOLD)
     put(0, 7, "das-ding programs and modes")
     row = 2
+    items = []
+    if show:
+        put(row, 1, "try", curses.A_DIM)
+        row += 1
+        for entry in show:
+            on = entry["key"] == picked
+            attr = curses.A_REVERSE if len(items) == cursor else (curses.A_BOLD if on else 0)
+            put(row, 1, f" {entry['key']}{'*' if on else ' '} {entry['name']:<22} {entry['note']}", attr)
+            items.append(("show", entry))
+            row += 1
+        row += 1
     put(row, 1, "programs", curses.A_DIM)
     row += 1
-    items = []
     for program in programs:
         on = running(program)
-        state = f"on   pid {program['proc'].pid}" if on else "off"
-        key = program["name"][0]
-        attr = curses.A_REVERSE if len(items) == cursor else 0
-        put(row, 1, f" {key}  {program['name']:<12} {state}", attr)
+        state = "on " if on else "off"
+        if on and program["name"] == "ring":
+            state = "on   " + ring_state()
+        attr = curses.A_REVERSE if len(items) == cursor else (curses.A_BOLD if on else 0)
+        put(row, 1, f" {program['key']}  {program['name']:<12} {state:<4} {'' if on and program['name'] == 'ring' else program['note']}", attr)
         items.append(("program", program))
         row += 1
     bridge = ring_bridge()
@@ -134,11 +182,11 @@ def draw(screen, programs, modes, cursor, mode, message):
     for i, (name, note, _) in enumerate(modes, 1):
         mark = "*" if name == mode else " "
         attr = curses.A_REVERSE if len(items) == cursor else (curses.A_BOLD if name == mode else 0)
-        put(row, 1, f" {i}{mark} {name:<20} {note}", attr)
+        put(row, 1, f"  {mark} {name:<22} {note}", attr)
         items.append(("mode", name))
         row += 1
     row += 1
-    put(row, 1, "enter start/stop or switch   1-9 mode   d r g programs   q quit", curses.A_DIM)
+    put(row, 1, "1-8 try   enter: start/stop or switch   letter: program   q quit", curses.A_DIM)
     if message:
         put(row + 1, 1, message)
     screen.refresh()
@@ -150,11 +198,13 @@ def main(screen):
     screen.timeout(500)
     env = environment()
     programs = read_programs()
-    by_key = {p["name"][0]: p for p in programs}
-    cursor, message = 0, ""
+    by_key = {p["key"]: p for p in programs}
+    cursor, message, picked = 0, "", None
+    show = read_show()
+    by_name = {p["name"]: p for p in programs}
     while True:
         modes = read_modes()
-        items = draw(screen, programs, modes, cursor, current_mode(modes), message)
+        items = draw(screen, programs, modes, cursor, current_mode(modes), message, show, picked)
         key = screen.getch()
         if key == -1:
             continue
@@ -168,13 +218,31 @@ def main(screen):
         target = None
         if key in (10, 13, curses.KEY_ENTER) and items:
             target = items[cursor]
-        elif ord("1") <= key <= ord("9") and key - ord("1") < len(modes):
+        elif show and 0 <= key < 256 and any(e["key"] == chr(key) for e in show):
+            target = ("show", next(e for e in show if e["key"] == chr(key)))
+        elif not show and ord("1") <= key <= ord("9") and key - ord("1") < len(modes):
             target = ("mode", modes[key - ord("1")][0])
         elif chr(key) in by_key if 0 <= key < 256 else False:
             target = ("program", by_key[chr(key)])
         if target is None:
             continue
         kind, what = target
+        if kind == "show":
+            needs = [by_name[n] for n in what["needs"] if n in by_name]
+            if "ring" in what["needs"] and running(by_name.get("replay", {"proc": None})):
+                needs = [by_name["replay"] if n is by_name.get("ring") else n for n in needs]  # keep the recording if it plays
+            for program in programs:
+                if running(program) and program not in needs:
+                    stop(program)
+            for program in needs:
+                if not running(program) and not (program["name"] == "ring" and ring_bridge()):
+                    if built(program):
+                        start(program, env)
+            if what["mode"] and (DING / f"{what['mode']}.json").exists():
+                shutil.copyfile(DING / f"{what['mode']}.json", OSC)
+            picked = what["key"]
+            message = f"{what['name']}. no ring? press y to use the recording" if "ring" in what["needs"] else what["name"]
+            continue
         if kind == "mode":
             path = next(p for n, _, p in modes if n == what)
             shutil.copyfile(path, OSC)
@@ -184,7 +252,7 @@ def main(screen):
             message = f"{what['name']} stopped"
         elif what["name"] == "ring" and ring_bridge():
             message = "the python ring bridge has the ring. stop it first"
-        elif not (what["dir"] / what["cmd"].split()[0]).exists():
+        elif not built(what):
             message = f"{what['name']}: not built ({what['dir'] / what['cmd'].split()[0]})"
         else:
             start(what, env)

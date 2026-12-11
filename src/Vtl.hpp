@@ -24,7 +24,7 @@ namespace vtl {
 inline constexpr int k_tract_params = 19;
 inline constexpr int k_glottis_params = 11;
 inline constexpr uint32_t k_rate = 44100;
-/** Samples between two states, as NKOAPP writes them: 2.494 ms. */
+/** Samples between two states, as the trainer writes them: 2.494 ms. */
 inline constexpr int k_step = 110;
 inline constexpr double k_states_per_second = static_cast<double>(k_rate) / k_step;
 

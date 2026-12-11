@@ -1,0 +1,9 @@
+# the menu for people trying it. key | name | programs it needs | mode (or -) | one line
+1 | paint with your voice | das-ding ring | ding-1-paint          | tilt moves the pen. hold touch and move: grains of your voice. let go: the stroke is sung
+2 | a larynx in your hand | das-ding ring | ding-2-larynx         | tilt sets the pitch, touch makes the sound
+3 | a mouth in your hand  | das-ding ring | ding-7-tract          | tilt shapes tongue, opening and lips. touch makes the sound
+4 | throat to lips        | das-ding ring | ding-8-throat-to-lips | tilt chooses where the mouth narrows. a quick tap closes it, like b, d or g
+5 | sing with the ring    | das-ding ring | ding-9-singtune       | a note to sing against. tap for the next one
+6 | grains in space       | grains        | -                     | your voice cut into grains in a 3d space. point at one to hear it
+7 | reed and tube         | aerophone     | -                     | a reed and a tube played live, with their waves drawn
+8 | tunnel walks          | chimera       | -                     | walks drawn with the tablet pen

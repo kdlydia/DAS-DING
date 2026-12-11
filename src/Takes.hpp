@@ -9,7 +9,7 @@
 
 /**
  * @file Takes.hpp
- * @brief What the Python overtone trainer (nkoapp/overtone) kept of a take, read to compare.
+ * @brief What the Python overtone trainer (vtl-kit/overtone) kept of a take, read to compare.
  *
  * Each take folder holds you.wav (the singer, 44.1 kHz) and result.json. Only the keys
  * below are read from result.json.

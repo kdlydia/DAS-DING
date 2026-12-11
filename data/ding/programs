@@ -1,4 +1,14 @@
-# name      folder (from vtl_voiced)   command
-das-ding    .                          ./build/vtl_voiced
-ring        ../ring_direct             ./build/ring_direct
-grains      ../grain_space             ./build/grain_space
+# key | name | folder (from vtl_voiced) | command | note
+d | das-ding    | .                              | ./build/vtl_voiced          | the voice instrument. its modes are below
+r | ring        | ../ring_direct                 | ./build/ring_direct         | reads the ring and sends it to das-ding
+y | replay      | .                              | python3 tools/ring_replay.py --loop | your recorded ring movement, played back. no ring needed
+g | grains      | ../grain_space                 | ./build/grain_space         | your voice cut into grains, in a 3d space
+a | aerophone   | ../../FDTD-Aerophone/mayaflux  | ./build/aerophone           | a reed and tube played live, with its waves drawn
+c | chimera     | ../tunnel_chimera              | ./build/TunnelChimera       | tunnel walks drawn with the tablet pen
+w | colour      | ../tunnel_colour               | ./build/TunnelColour        | the tunnel in colour, pen walks and hum
+# not built on this laptop yet (gcc 16): m | maze        | ../../tuning-attention-game    | ./build/TuningAttentionGame | the tuning attention maze and its creature
+t | topsoil     | ../../R261117/HostileTopsoil   | ./build/HostileTopsoil      | hostile topsoil
+s | smoke       | ../../R261117/SmokeAndTheWater | ./build/SmokeAndTheWater    | smoke and the water
+v | drawn-voice | ../../DrawnVoice               | ./build/DrawnVoice          | vowels drawn as you sing
+o | overtone    | ../vtl-kit/overtone            | ../.venv/bin/python app.py  | throat overtone trainer, open 127.0.0.1:8765 in the browser
+l | his demos   | .                              | xdg-open https://mitmedialab.github.io/LibRing/ | cédric's ring demos in the browser. one program at a time can use the ring

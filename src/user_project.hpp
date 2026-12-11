@@ -11,6 +11,7 @@
 #include "Buzz.hpp"
 #include "Glyphs.hpp"
 #include "Grains.hpp"
+#include "Mouth.hpp"
 #include "Nonsense.hpp"
 #include "OscControl.hpp"
 #include "Sketch.hpp"
@@ -35,10 +36,10 @@
  * what it sings as a new stream. Anything can be given to it: a take of the trainer, a file,
  * or a new take from the capture window ("+").
  *
- * Nonsense is registered beside it: NKOAPP's idea, the melody and loudness of a take sung
+ * Nonsense is registered beside it: the melody and loudness of a take sung
  * through a mouth that wanders between random shapes.
  *
- * At start the trainer's takes (nkoapp/overtone/takes) and the NKOAPP karaoke take are added,
+ * At start the trainer's takes (vtl-kit/overtone/takes) and the karaoke take are added,
  * and Nonsense answers the karaoke take in each of its three characters. OvertoneLadder runs on
  * the trainer's takes only when k_ladders_at_start is true.
  *
@@ -63,6 +64,9 @@
  *
  * The air pen: pen_x, pen_y (and pen_pressure, if routed) from osc.json routes, a ring's tilt
  * for instance, paint glyphs and grains like the tablet's pen. See AirPen.
+ *
+ * Tract.hpp: a live mouth over OSC (/tract/...), drawn in a window of its own (Mouth.hpp) from the
+ * first tract setting on. SingTune: a melody on the buzz to sing against, stepped by taps.
  */
 
 void settings()
@@ -290,8 +294,11 @@ struct Session {
     std::shared_ptr<GlyphPen> air_pen = std::make_shared<GlyphPen>();
     /** The pens' ink in a window of its own. Frame thread only. */
     std::shared_ptr<Sketch> sketch;
+    /** The live tract drawn, made at the first tract setting. Frame thread only. */
+    std::shared_ptr<Mouth> mouth;
     std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
     std::shared_ptr<class AirPen> air;
+    std::shared_ptr<class SingTune> tune;
     /** The glyph voice, made on the worker at the first glyph; one glyph sings at a time. */
     std::shared_ptr<std::unique_ptr<GlyphVoice>> glyph_voice = std::make_shared<std::unique_ptr<GlyphVoice>>();
     std::deque<Glyph> glyphs_waiting;
@@ -482,7 +489,7 @@ inline void print_answer(const std::string& what, const std::string& character, 
         first_words(r.spelled, 16), r.seconds);
 }
 
-/** @brief Nonsense answers the NKOAPP karaoke take in each character, one after another. */
+/** @brief Nonsense answers the karaoke take in each character, one after another. */
 inline void answer_karaoke(std::weak_ptr<Session> weak, std::shared_ptr<Kakshya::DynamicSoundStream> karaoke,
     std::shared_ptr<std::atomic<bool>> stop)
 {
@@ -842,6 +849,63 @@ private:
     bool m_down { false };
 };
 
+/**
+ * @brief A melody on the buzz to sing against, as SingTune does: sing the note with the speaker on
+ * the throat or jaw and feel the beating slow down as you find it.
+ *
+ * Fed by tune_touch (1 down, 0 up), routed from a ring's touch or sent as /tune/touch, and tune_bend
+ * (semitones, -1..1). Holding the touch voices the note; a tap (OscControl::taps) moves to the next
+ * note of k_line, round and round, and prints its name; the bend moves it a little either way. It
+ * plays through the buzz by setting buzz_pitch and buzz_level, as /buzz/... would. Runs on the frame,
+ * and does nothing until tune_touch has a value.
+ */
+class SingTune {
+public:
+    /** A pentatonic line in G major, as MIDI notes: G3 A3 B3 D4 B3 A3 G3 E3. */
+    static constexpr std::array<int, 8> k_line { 55, 57, 59, 62, 59, 57, 55, 52 };
+    /** The buzz level while held: ding-2-larynx's touch gives 0.6. */
+    static constexpr double k_level = 0.6;
+
+    void update(OscControl& osc)
+    {
+        if (std::isnan(osc.value(k_touch_at))) {
+            if (m_on) {
+                // Out of this mode: the buzz goes back to its own settings.
+                osc.put(k_pitch_at, NAN);
+                osc.put(k_level_at, NAN);
+                m_on = false;
+            }
+            return;
+        }
+        if (!m_on) {
+            m_on = true;
+            m_taps = osc.taps(k_touch_at);
+            MF_PRINT("tune: {}", takes::note_name(hz(k_line[m_at])));
+        }
+        for (const uint32_t taps = osc.taps(k_touch_at); m_taps != taps; ++m_taps) {
+            m_at = (m_at + 1) % k_line.size();
+            MF_PRINT("tune: {}", takes::note_name(hz(k_line[m_at])));
+        }
+
+        const double bend = osc.value(k_bend_at);
+        osc.put(k_pitch_at, hz(k_line[m_at] + (std::isnan(bend) ? 0.0 : std::clamp(bend, -1.0, 1.0))));
+        // Only a touch held longer than a tap voices it, so tapping on does not play the old note.
+        osc.put(k_level_at, osc.held_for(k_touch_at) >= OscControl::k_tap_seconds ? k_level : 0.0);
+    }
+
+private:
+    static constexpr size_t k_touch_at = OscControl::index_of("tune_touch");
+    static constexpr size_t k_bend_at = OscControl::index_of("tune_bend");
+    static constexpr size_t k_pitch_at = OscControl::index_of("buzz_pitch");
+    static constexpr size_t k_level_at = OscControl::index_of("buzz_level");
+
+    static double hz(double midi) { return 440.0 * std::exp2((midi - 69.0) / 12.0); }
+
+    size_t m_at { 0 };
+    uint32_t m_taps { 0 };
+    bool m_on { false };
+};
+
 /** @brief The grain spray and one buffer per ear, its processor set before the buffer is registered. */
 inline void start_grains(const std::shared_ptr<Session>& session)
 {
@@ -991,6 +1055,9 @@ void compose()
                                              if (s->air) {
                                                  s->air->update(*s->osc, dt, *s->air_pen);
                                              }
+                                             if (s->tune) {
+                                                 s->tune->update(*s->osc);
+                                             }
                                              s->tended = now;
                                              if (now - s->pictured >= std::chrono::seconds(5)) {
                                                  s->pictured = now;
@@ -1002,6 +1069,13 @@ void compose()
                                          paint(s);
                                          if (s->sketch) {
                                              s->sketch->update(std::chrono::duration<double>(std::chrono::steady_clock::now() - s->started).count());
+                                         }
+                                         // The mouth's window opens at the first tract setting, so other modes have no extra window.
+                                         if (!s->mouth && s->tract && s->tract->asked()) {
+                                             s->mouth = std::make_shared<Mouth>(s->tract);
+                                         }
+                                         if (s->mouth) {
+                                             s->mouth->update();
                                          }
                                          if (s->osc && s->osc->replays() != s->replays_seen) {
                                              s->replays_seen = s->osc->replays();
@@ -1070,6 +1144,7 @@ void compose()
     start_binaural(session);
     start_grains(session);
     session->air = std::make_shared<AirPen>();
+    session->tune = std::make_shared<SingTune>();
     start_pen(session);
     listen(session);
 }

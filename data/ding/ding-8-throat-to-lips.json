@@ -1,0 +1,32 @@
+{
+  "port": 9000,
+  "routes": [
+    {
+      "address": "/ring/1/acc",
+      "arg": 0,
+      "setting": "tract_place",
+      "in_lo": -1.0,
+      "in_hi": 1.0,
+      "out_lo": 0,
+      "out_hi": 1
+    },
+    {
+      "address": "/ring/1/acc",
+      "arg": 1,
+      "setting": "tract_narrow",
+      "in_lo": -0.9,
+      "in_hi": 0.6,
+      "out_lo": 1,
+      "out_hi": 0
+    },
+    {
+      "address": "/ring/1/touch",
+      "arg": 0,
+      "setting": "tract_level",
+      "in_lo": 0,
+      "in_hi": 1,
+      "out_lo": 0,
+      "out_hi": 0.7
+    }
+  ]
+}

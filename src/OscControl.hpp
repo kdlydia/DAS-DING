@@ -66,11 +66,17 @@ public:
      * then the grain spray's level (0 off), sent as /grains/level,
      * then a pen in the air (0..1, y down; pressure optional), sent as /pen/x and so on or routed
      * from a ring: the air pen paints glyphs and grains with it,
-     * then the live tract (0..1 each; level 0 is silent; pitch in Hz), sent as /tract/tongue and so on.
+     * then the live tract (0..1 each; level 0 is silent; pitch in Hz), sent as /tract/tongue and so on,
+     * then a narrowing of the tract (place 0 throat .. 1 lips, narrow 0 open .. 1 closed), sent as
+     * /tract/place and /tract/narrow,
+     * then the tune on the buzz (touch 1 down, 0 up; bend in semitones, -1..1), sent as /tune/touch and /tune/bend.
      */
-    static constexpr std::array<std::string_view, 23> k_settings { "rate", "rate_end", "jump", "hold", "pitch", "pressure", "glottis",
+    static constexpr std::array<std::string_view, 27> k_settings { "rate", "rate_end", "jump", "hold", "pitch", "pressure", "glottis",
         "buzz_pitch", "buzz_level", "buzz_glide", "space_azimuth", "space_elevation", "hand_x", "hand_y", "grains_level",
-        "pen_x", "pen_y", "pen_pressure", "tract_tongue", "tract_open", "tract_lips", "tract_level", "tract_pitch" };
+        "pen_x", "pen_y", "pen_pressure", "tract_tongue", "tract_open", "tract_lips", "tract_level", "tract_pitch",
+        "tract_place", "tract_narrow", "tune_touch", "tune_bend" };
+    /** A touch shorter than this is a tap (taps()), as the air pen's are. */
+    static constexpr double k_tap_seconds = 0.35;
     /** Glottis shapes by index, pressed to whispered, then the two hoarse ones. Names are taken too. */
     static constexpr std::array<std::string_view, 6> k_glottis { "pressed", "modal", "breathy", "whisper", "hoarse", "hoarse2" };
 
@@ -91,6 +97,25 @@ public:
     /** @brief A setting's last value, NaN if it has none. Safe from any thread, the audio one too. */
     [[nodiscard]] double value(size_t index) const { return m_state->values[index].load(std::memory_order_relaxed); }
 
+    /**
+     * @brief Taps of a setting so far: times it went above 0.5 (a touch) and back within
+     *        k_tap_seconds, timed as the messages arrive, so a stalled frame does not miss one. Any thread.
+     */
+    [[nodiscard]] uint32_t taps(size_t index) const { return m_state->taps[index].load(std::memory_order_relaxed); }
+
+    /** @brief Seconds a setting has been above 0.5 (a touch held), 0 when it is not. Any thread. */
+    [[nodiscard]] double held_for(size_t index) const
+    {
+        const int64_t at = m_state->pressed_at[index].load(std::memory_order_relaxed);
+        if (!(value(index) > 0.5) || at == 0) {
+            return 0.0;
+        }
+        return static_cast<double>(std::chrono::steady_clock::now().time_since_epoch().count() - at) * 1e-9;
+    }
+
+    /** @brief Give a setting a value from inside the program, as a message would. Any thread. */
+    void put(size_t index, double value) { m_state->values[index].store(value, std::memory_order_relaxed); }
+
     /** @param pen Fed by /glyph/pen x y pressure (pressure 0 lifts it), if given. */
     explicit OscControl(std::filesystem::path file, std::shared_ptr<GlyphPen> pen = nullptr)
         : m_file(std::move(file))
@@ -110,7 +135,7 @@ public:
                 receive(*state, msg.data.data(), msg.data.size(), 0);
             },
             "osc_control");
-        MF_PRINT("OSC on UDP port {}: /nonsense/{{rate, rate_end, jump, hold, pitch, pressure, glottis, release}}, /buzz/{{pitch, level, glide}}, /space/{{azimuth, elevation, replay}}, /hand/{{x, y}}, /glyph/pen, /grains/level, /pen/{{x, y, pressure}}, /tract/{{tongue, open, lips, level, pitch}}, {} routes in {}",
+        MF_PRINT("OSC on UDP port {}: /nonsense/{{rate, rate_end, jump, hold, pitch, pressure, glottis, release}}, /buzz/{{pitch, level, glide}}, /space/{{azimuth, elevation, replay}}, /hand/{{x, y}}, /glyph/pen, /grains/level, /pen/{{x, y, pressure}}, /tract/{{tongue, open, lips, level, pitch, place, narrow}}, /tune/{{touch, bend}}, {} routes in {}",
             port, loaded ? loaded->routes.size() : 0, m_file.string());
     }
 
@@ -180,6 +205,9 @@ private:
     /** Shared with the receive handler, which runs on the network thread and may outlive this. */
     struct State {
         std::array<std::atomic<double>, k_settings.size()> values;
+        std::array<std::atomic<uint32_t>, k_settings.size()> taps {};
+        /** Steady-clock nanoseconds when each setting last went above 0.5. */
+        std::array<std::atomic<int64_t>, k_settings.size()> pressed_at {};
         MayaFlux::Memory::SnapshotCell<std::vector<OscRoute>> routes { std::vector<OscRoute> {} };
         std::mutex heard_mutex;
         std::map<std::string, Heard> heard;
@@ -266,6 +294,8 @@ private:
             set(s, "pen_" + osc->address.substr(pen.size()), *osc, 0, nullptr);
         } else if (constexpr std::string_view tract { "/tract/" }; osc->address.starts_with(tract)) {
             set(s, "tract_" + osc->address.substr(tract.size()), *osc, 0, nullptr);
+        } else if (constexpr std::string_view tune { "/tune/" }; osc->address.starts_with(tune)) {
+            set(s, "tune_" + osc->address.substr(tune.size()), *osc, 0, nullptr);
         }
         if (const auto routes = s.routes.read()) {
             for (const auto& route : *routes) {
@@ -294,7 +324,16 @@ private:
         } else {
             return;
         }
-        s.values[static_cast<size_t>(at - k_settings.begin())].store(value, std::memory_order_relaxed);
+        const auto i = static_cast<size_t>(at - k_settings.begin());
+        const double was = s.values[i].exchange(value, std::memory_order_relaxed);
+        const int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
+        if (value > 0.5 && !(was > 0.5)) {
+            s.pressed_at[i].store(now, std::memory_order_relaxed);
+        } else if (!(value > 0.5) && was > 0.5) {
+            if (const int64_t pressed = s.pressed_at[i].load(std::memory_order_relaxed); pressed != 0 && now - pressed < static_cast<int64_t>(k_tap_seconds * 1e9)) {
+                s.taps[i].fetch_add(1, std::memory_order_relaxed);
+            }
+        }
     }
 
     static double map(const OscRoute& r, double x)

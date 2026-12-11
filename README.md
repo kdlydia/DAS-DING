@@ -1,10 +1,10 @@
 # vtl_voiced
 
-Voiced with two operations backed by VocalTractLab: an overtone ladder, and Nonsense, NKOAPP's idea played live.
+Voiced with two operations backed by VocalTractLab: an overtone ladder, and Nonsense, speech through a wandering mouth played live.
 
 `OvertoneLadder` is a Yantra transformer registered with Voiced. Give it a sung vowel and it answers with JD3, VTL's model voice, singing at the singer's pitch. First the matched vowel moves to its overtone (the harmonic nearest the singer's F2). Then comes a ladder that lifts each harmonic in turn, from 450 to 2900 Hz.
 
-It is a C++ port of the picker in `nkoapp/overtone`:
+It is a C++ port of the picker in `vtl-kit/overtone`:
 1. Find the held note, its pitch and F1–F3 (Burg LPC, as Praat does it).
 2. Match the vowel to a shape in the library.
 3. Measure the glottal source at this pitch.
@@ -15,11 +15,11 @@ It is a C++ port of the picker in `nkoapp/overtone`:
 - **Record:** "+" opens the capture window. Record, stop, "add here".
 - **Apply:** "operations" → "add operation" → Transformer → OvertoneLadder, then "apply". It runs on the selection, or on the whole active stream when nothing is selected. The answer is a new stream.
 - **Settings:** the config panel holds them (range, steps, hold and move times, glottis, with or without the vowel at the start). What it found and measured is in the results tree.
-- **At start:** the trainer's takes (`../nkoapp/overtone/takes`) are added. With `k_ladders_at_start` on, the operation runs on each of them, about 10–15 s per take, and the terminal prints each result next to what the Python trainer found for the same take.
+- **At start:** the trainer's takes (`../vtl-kit/overtone/takes`) are added. With `k_ladders_at_start` on, the operation runs on each of them, about 10–15 s per take, and the terminal prints each result next to what the Python trainer found for the same take.
 
 ## Nonsense
 
-`Nonsense` (in "add operation" → Transformer) sings a take's melody and loudness through a mouth that wanders between random shapes, as NKOAPP does. Like NKOAPP, it follows pitch and loudness every 2.5 ms, holds the last pitch where nothing is pitched, and turns loudness into lung pressure. The targets come from the trainer's library of 5689 open JD3 shapes, so the mouth never closes and fast rates don't clip. Settings:
+`Nonsense` (in "add operation" → Transformer) sings a take's melody and loudness through a mouth that wanders between random shapes. It follows pitch and loudness every 2.5 ms, holds the last pitch where nothing is pitched, and turns loudness into lung pressure. The targets come from the trainer's library of 5689 open JD3 shapes, so the mouth never closes and fast rates don't clip. Settings:
 
 - `rate`: targets per second. 0 follows the take, about two per syllable heard, so the answer keeps your rhythm too.
 - `rate_end`: higher than `rate` makes an accelerando.
@@ -36,7 +36,7 @@ The results tree spells each answer as the nearest JD3 vowel to each shape, in S
 
 It doesn't listen while it answers, and a phrase less than 30% pitched (a noise, a cough, the room) gets no answer. Still, use headphones. A phrase starts 15 dB above the room's noise and ends after 0.3 s of quiet, or at 8 s.
 
-**At start** it answers the NKOAPP karaoke take (`nkoapp/audio/karaoke2.wav`) in all three characters. OvertoneLadder no longer runs on the six takes at start; set `k_ladders_at_start` in `src/user_project.hpp` to bring that back.
+**At start** it answers the karaoke take (`vtl-kit/audio/karaoke2.wav`) in all three characters. OvertoneLadder no longer runs on the six takes at start; set `k_ladders_at_start` in `src/user_project.hpp` to bring that back.
 
 ## OSC
 
@@ -168,7 +168,9 @@ A short touch, under 0.35 s, is a tap: it plays the last answer again and draws 
 
 ### ding
 
-`tools/ding` is a small text menu. it starts and stops the programs (das-ding, the ring, the grain space) and switches between the modes. keys: up/down and enter, 1-9 for a mode, d r g for the programs, q to quit, which stops what ding started.
+`tools/ding` is a small text menu. it starts and stops the programs (das-ding, the ring, the grain space and the rest in `data/ding/programs`) and switches between the modes. keys: 1-8 for a try, up/down and enter, a letter for a program, q to quit, which stops what ding started.
+
+the tries, at the top, are for people trying it: eight lines in `data/ding/show`, each with the programs it needs, its mode and one line saying what to do. picking one stops what it doesn't need, starts what it does and switches the mode. with no ring around, y plays a recording of the ring instead (`tools/ring_replay.py`).
 
 the modes are route files in `data/ding`, one line each in `data/ding/modes`. switching copies one over `data/osc.json`, which das-ding reads again within a second.
 
@@ -181,12 +183,16 @@ the modes are route files in `data/ding`, one line each in `data/ding/modes`. sw
 | `ding-5-character` | how fast and how jumpy the next answer is | breathy |
 | `ding-6-register` | the next answer's pitch (±12 semitones) and loudness | whisper |
 | `ding-7-tract` | the mouth: x tongue front/back, y open/closed, z lips round | voices the tract |
+| `ding-8-throat-to-lips` | x where the mouth narrows, throat to lips; y how narrow | voices the tract; a tap closes it shortly, like b d g |
+| `ding-9-singtune` | bends the note a little | held: plays the note; a tap: the next note |
 
 a new mode is a new `ding-N-name.json` and a line in `data/ding/modes`. a new program is a line in `data/ding/programs`.
 
 ### Tract
 
-a live mouth, pink trombone style: a glottal pulse train through a tube of 44 short sections (16 cm, kelly-lochbaum), from the mf_follow module. it plays as long as `tract_level` is above 0, and it is live, unlike the vocaltractlab voice, which renders each answer first.
+a live mouth, pink trombone style: a glottal pulse train through a tube of 44 short sections (16 cm, kelly-lochbaum), from the mf_follow module. it plays as long as `tract_level` is above 0, and it is live, unlike the vocaltractlab voice, which renders each answer first. the first tract setting opens a window, "mouth · das-ding", that draws the tube from throat to lips as it moves.
+
+the tune (`/tune/...`, ding-9) plays a line on the buzz, G3 A3 B3 D4 B3 A3 G3 E3, to sing against with the speaker on the throat. it is `SingTune::k_line` in `src/user_project.hpp`.
 
 | address | value |
 |---|---|
@@ -195,6 +201,10 @@ a live mouth, pink trombone style: a glottal pulse train through a tube of 44 sh
 | `/tract/lips` | 0 spread … 1 round |
 | `/tract/level` | 0 silent … 1 |
 | `/tract/pitch` | hz, 180 to begin with |
+| `/tract/place` | where a narrowing sits, 0 throat … 1 lips |
+| `/tract/narrow` | 0 open … 1 closed; nearly closed hisses |
+| `/tune/touch` | 1 down, 0 up: held plays the note, a tap moves on |
+| `/tune/bend` | semitones, -1 … 1 |
 
 the tube moves to a new shape over 30 ms and the pitch glides, so a ring's 11 readings a second don't click. an open vowel at level 0.8 peaks near 0.3, a rounded one about 4 times quieter, and the output never goes past 0.5. tested headless: /a/ came out at 600, 1350, 3000 hz and /i/ at 300, 1800, 3450 hz, where the model says 619, 1397, 3028 and 241, 1745, 3416; /u/ has its energy below 1 khz.
 
@@ -208,7 +218,7 @@ python3 tools/osc_send.py /tract/level 0.6
 
 - MayaFlux: https://github.com/MayaFlux/MayaFlux, projects made with Weave: https://github.com/MayaFlux/Weave
 - VocalTractLab and its JD3 speaker: https://github.com/TUD-STKS/VocalTractLab-dev
-- NKOAPP, whose idea Nonsense plays live: https://github.com/hogobogobogo/NKOAPP
+- the random-target idea Nonsense plays live: https://github.com/hogobogobogo/NKOAPP
 - SwiftF0, the pitch lane's network: https://github.com/lars76/swift-f0
 - Praat, which the formant reading follows (Burg LPC): https://github.com/praat/praat.github.io
 - LibRing, the ring's firmware and its Bluetooth data: https://github.com/mitmedialab/LibRing
@@ -220,8 +230,8 @@ python3 tools/osc_send.py /tract/level 0.6
 
 ## Needs
 
-- `../nkoapp/vtl-build/libVocalTractLabApi.so` and `../nkoapp/VocalTractLab-dev` (see `nkoapp/README.md`). Set `-DVTL_ROOT=...` if nkoapp lives elsewhere.
-- `data/vtl/`: the trainer's shape library (`params.npy`, `tf.npy` and `df.npy`, taken out of `nkoapp/overtone/shape_library.npz`).
+- `../vtl-kit/vtl-build/libVocalTractLabApi.so` and `../vtl-kit/VocalTractLab-dev` (VocalTractLab's backend built by hand). Set `-DVTL_ROOT=...` if the folder lives elsewhere.
+- `data/vtl/`: the trainer's shape library (`params.npy`, `tf.npy` and `df.npy`, taken out of `vtl-kit/overtone/shape_library.npz`).
 - `data/tensors/`: model weights fetched by `Weave new --fetch-assets` (SwiftF0 for the pitch lane).
 - `community/mf_follow`: the mf_follow module, fetched with `Weave manage . mf_follow` (it is in the MayaFlux community registry) and listed in `community.cmake`.
 - `mayaflux.json`: mic input, one channel, named by device. MayaFlux otherwise takes the source with the highest PipeWire priority, which on this laptop is the empty headset jack.
@@ -237,7 +247,7 @@ cmake --build --preset release --parallel
 ## Files
 
 - `src/OvertoneLadder.hpp`: the operation, its config and its record.
-- `src/Nonsense.hpp`: the NKOAPP-style operation.
+- `src/Nonsense.hpp`: the wandering-mouth operation.
 - `src/Binaural.hpp`, `data/hrtf/`: the binaural panner. One engine renders both ears once per cycle (channel 0 is processed before channel 1 in every cycle), and one buffer per ear takes its ear; answers are handed over in preallocated slots.
 - `src/Tendencies.hpp`: the grid and its four values, updated on the frame; answers and the binaural engine read them as atomics.
 - `src/Glyphs.hpp`: strokes in, the seven glyphs, and their syllables (VTL, two cores of their own).
@@ -247,7 +257,9 @@ cmake --build --preset release --parallel
 - `src/user_project.hpp`: Voiced, the karaoke answers, and live answering (`listen`, `Answerer`). Results made on other threads are posted and added on the frame: adding them from another thread crashed in the 7 Dec nightly (`ShaderFoundry::release_command`). Phrases are cut by `PhraseCatcher`, a processor on the mic buffer, not by Earshot: in the 7 Dec nightly (and develop up to 9 Dec), Earshot's audio side and frame side touch `BufferPipeline::m_operation_data` with no lock, which crashed after about 15 minutes.
 - `src/Sketch.hpp`: the sketch window, the pens' ink as points.
 - `src/Tract.hpp`: the live tract. One engine renders a block per cycle and both output channels take it, as the binaural engine does.
-- `tools/ding`, `data/ding/`: the text menu, the modes and the programs it starts.
+- `src/Mouth.hpp`: the mouth window, read from the tube's diameters, which the audio thread leaves in atomics.
+- `tools/ding`, `data/ding/`: the text menu, the tries, the modes and the programs it starts.
+- `tools/ring_replay.py`: plays a ring recording (`recordings/ring-*.csv`) as OSC, for trying things without the ring.
 - `tools/ring_bridge.py`: a LibRing ring to OSC and a CSV log, in Python.
 - `src/ShapePicker.hpp`: the picker.
 - `src/Formants.hpp`: held note, pitch and formants.
