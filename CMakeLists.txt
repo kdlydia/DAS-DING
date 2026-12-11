@@ -1,0 +1,166 @@
+cmake_minimum_required(VERSION 3.31...4.3)
+project(vtl_voiced LANGUAGES C CXX)
+
+# ============================================================================
+# C++ Standard Configuration
+# ============================================================================
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+# The reflect step (MF_DESCRIBE sidecars) fails under GCC with module scanning on.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
+# ============================================================================
+# Platform Detection
+# ============================================================================
+if(WIN32)
+    set(PLATFORM_WINDOWS TRUE)
+elseif(APPLE)
+    set(PLATFORM_MACOS TRUE)
+elseif(UNIX)
+    set(PLATFORM_LINUX TRUE)
+endif()
+
+# ============================================================================
+# Sources
+# ============================================================================
+file(GLOB_RECURSE USER_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/src/*.cpp"
+)
+
+file(GLOB_RECURSE HEADERS CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/src/*.h"
+    "${CMAKE_SOURCE_DIR}/src/*.hh"
+    "${CMAKE_SOURCE_DIR}/src/*.hpp"
+    "${CMAKE_SOURCE_DIR}/src/*.hxx"
+    "${CMAKE_SOURCE_DIR}/src/*.inl"
+    "${CMAKE_SOURCE_DIR}/src/*.ipp"
+    "${CMAKE_SOURCE_DIR}/src/*.tpp"
+    "${CMAKE_SOURCE_DIR}/src/*.tcc"
+    "${CMAKE_SOURCE_DIR}/include/*.h"
+    "${CMAKE_SOURCE_DIR}/include/*.hh"
+    "${CMAKE_SOURCE_DIR}/include/*.hpp"
+    "${CMAKE_SOURCE_DIR}/include/*.hxx"
+    "${CMAKE_SOURCE_DIR}/include/*.inl"
+    "${CMAKE_SOURCE_DIR}/include/*.ipp"
+    "${CMAKE_SOURCE_DIR}/include/*.tpp"
+    "${CMAKE_SOURCE_DIR}/include/*.tcc"
+)
+
+# ============================================================================
+# Project Executable
+# ============================================================================
+add_executable(${PROJECT_NAME} ${USER_SOURCES} ${HEADERS})
+target_include_directories(${PROJECT_NAME} PRIVATE
+    "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/include"
+)
+
+# ============================================================================
+# Build Type Configuration
+# ============================================================================
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type" FORCE)
+    set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS "Debug" "Release" "RelWithDebInfo" "MinSizeRel")
+endif()
+
+message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
+
+# ============================================================================
+# Compiler Warnings
+# ============================================================================
+
+if(MSVC)
+    target_compile_options(${PROJECT_NAME} PRIVATE /W4 /MP)
+else()
+    target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# ============================================================================
+# Installation Rules
+# ============================================================================
+
+if(UNIX)
+    execute_process(
+        COMMAND ${CMAKE_COMMAND} -E create_symlink
+            ${CMAKE_BINARY_DIR}/compile_commands.json
+            ${CMAKE_SOURCE_DIR}/compile_commands.json
+    )
+endif()
+
+install(TARGETS ${PROJECT_NAME}
+    RUNTIME DESTINATION bin
+)
+
+# ============================================================================
+# MayaFlux Integration
+# ============================================================================
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}")
+add_compile_definitions(MAYAFLUX_PROJECT)
+include(cmake/mayaflux)
+
+# ============================================================================
+# VocalTractLab backend
+# ============================================================================
+# libVocalTractLabApi.so is built by hand in nkoapp (see nkoapp/README.md, "VTL backend").
+# It has no SONAME, so it is linked by name and found through the build rpath.
+
+set(VTL_ROOT "${CMAKE_SOURCE_DIR}/../nkoapp" CACHE PATH "nkoapp folder holding vtl-build/ and VocalTractLab-dev/")
+cmake_path(ABSOLUTE_PATH VTL_ROOT NORMALIZE)
+
+add_library(VocalTractLabApi SHARED IMPORTED)
+set_target_properties(VocalTractLabApi PROPERTIES
+    IMPORTED_LOCATION "${VTL_ROOT}/vtl-build/libVocalTractLabApi.so"
+    IMPORTED_NO_SONAME TRUE
+    INTERFACE_INCLUDE_DIRECTORIES "${VTL_ROOT}/VocalTractLab-dev/Backend/include/VocalTractLabApi"
+)
+target_link_libraries(${PROJECT_NAME} PRIVATE VocalTractLabApi)
+# The backend's own classes (src/vtl_voice.cpp gives each worker a voice of its own). Their
+# headers open namespace std, so that file builds apart from MayaFlux's precompiled header.
+target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
+    "${VTL_ROOT}/VocalTractLab-dev/Backend/include"
+    "${VTL_ROOT}/VocalTractLab-dev/Backend/include/VocalTractLabBackend")
+set_source_files_properties("${CMAKE_SOURCE_DIR}/src/vtl_voice.cpp" PROPERTIES
+    SKIP_PRECOMPILE_HEADERS ON
+    COMPILE_DEFINITIONS "_USE_MATH_DEFINES")
+# cmake/mayaflux builds with the install rpath, so the VTL folder is added to it.
+set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY INSTALL_RPATH "${VTL_ROOT}/vtl-build")
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    VTL_SPEAKER="${VTL_ROOT}/VocalTractLab-dev/Backend/resources/JD3.speaker"
+    VTL_TAKES="${VTL_ROOT}/overtone/takes"
+)
+
+# ============================================================================
+# User Notes
+# ============================================================================
+#
+# This CMakeLists.txt was generated by Weave for MayaFlux projects.
+#
+# cmake_minimum_required and CMAKE_CXX_STANDARD are set to the MINIMUM
+# required by MayaFlux. Do not lower these values.
+#
+# include(cmake/mayaflux) is required for MayaFlux to work. It handles
+# framework discovery, linking, platform runtime configuration (rpath,
+# DLL copying), shaders, and community modules. Do not remove it.
+#
+# Environment Variables:
+#   MAYAFLUX_ROOT - Override MayaFlux installation location
+#
+# Build Commands:
+#   mkdir build && cd build
+#   cmake .. -DCMAKE_BUILD_TYPE=Release
+#   cmake --build . --parallel
+#
+# Platform Notes:
+#   - macOS/Linux: Uses rpath for automatic library discovery
+#   - Windows: Automatically copies DLLs to output directory
+#   - All: MayaFlux installation detected automatically from standard locations
+#
+# Troubleshooting:
+#   If MayaFlux is not found, set MAYAFLUX_ROOT to your installation directory:
+#     export MAYAFLUX_ROOT=/path/to/MayaFlux  (macOS/Linux)
+#     set MAYAFLUX_ROOT=C:\path\to\MayaFlux   (Windows CMD)
+#
+# ============================================================================

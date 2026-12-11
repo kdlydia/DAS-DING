@@ -1,0 +1,14 @@
+{
+  "stream": {
+    "input": {
+      "enabled": true,
+      "channels": 1,
+      "device_name": "800 Series Chipset Family Audio Context Engine (ACE) SoundWire microphones"
+    }
+  },
+  "network": {
+    "udp": {
+      "enabled": true
+    }
+  }
+}
