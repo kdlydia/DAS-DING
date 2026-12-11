@@ -26,3 +26,6 @@ data/cache/
 saved/
 .cache/
 recordings/
+
+# Community modules are fetched with Weave (see README)
+community/

@@ -14,6 +14,7 @@
 #include "Nonsense.hpp"
 #include "OscControl.hpp"
 #include "Sketch.hpp"
+#include "Tract.hpp"
 #include "Tendencies.hpp"
 #include "OvertoneLadder.hpp"
 #include "Takes.hpp"
@@ -277,6 +278,9 @@ struct Session {
     std::shared_ptr<Answerer> answerer = std::make_shared<Answerer>();
     std::shared_ptr<OscControl> osc;
     std::vector<std::shared_ptr<Buffers::AudioBuffer>> buzz;
+    /** The live tract (mf_follow) and its two output buffers. */
+    std::shared_ptr<TractEngine> tract;
+    std::vector<std::shared_ptr<Buffers::AudioBuffer>> tract_out;
     std::shared_ptr<std::atomic<bool>> buzzing = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<BinauralEngine> binaural;
     std::shared_ptr<Tendencies> tendencies = std::make_shared<Tendencies>();
@@ -702,6 +706,18 @@ inline void start_buzz(const std::shared_ptr<Session>& session)
     }
 }
 
+/** @brief The live tract and one buffer per output channel, its processor set before the buffer is registered. */
+inline void start_tract(const std::shared_ptr<Session>& session)
+{
+    session->tract = std::make_shared<TractEngine>(session->osc, static_cast<double>(Config::get_sample_rate()), Config::get_buffer_size());
+    for (uint32_t channel = 0; channel < 2; ++channel) {
+        auto buffer = std::make_shared<Buffers::AudioBuffer>(channel, Config::get_buffer_size());
+        buffer->set_default_processor(std::make_shared<TractChannel>(session->tract, channel));
+        register_audio_buffer(buffer, channel);
+        session->tract_out.push_back(std::move(buffer));
+    }
+}
+
 /** @brief The binaural engine and one buffer per ear, its processor set before the buffer is registered. */
 inline void start_binaural(const std::shared_ptr<Session>& session)
 {
@@ -1003,7 +1019,7 @@ void compose()
                                                  MF_PRINT("shake {:.2f} g: surprise {:.2f}", shake, amount);
                                              }
                                          }
-                                         if (s->buzzing->load(std::memory_order_relaxed) || (s->grains && s->grains->sounding())) {
+                                         if (s->buzzing->load(std::memory_order_relaxed) || (s->grains && s->grains->sounding()) || (s->tract && s->tract->sounding())) {
                                              const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
                                              s->deaf_until->store(until.time_since_epoch().count());
                                          }
@@ -1050,6 +1066,7 @@ void compose()
 
     session->osc = std::make_shared<OscControl>(fs::path(MAYAFLUX_PROJECT_ROOT) / "data" / "osc.json", session->osc_pen);
     start_buzz(session);
+    start_tract(session);
     start_binaural(session);
     start_grains(session);
     session->air = std::make_shared<AirPen>();

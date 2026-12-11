@@ -180,8 +180,29 @@ the modes are route files in `data/ding`, one line each in `data/ding/modes`. sw
 | `ding-4-space` | pen, and where the answers sound round the head | pen down |
 | `ding-5-character` | how fast and how jumpy the next answer is | breathy |
 | `ding-6-register` | the next answer's pitch (±12 semitones) and loudness | whisper |
+| `ding-7-tract` | the mouth: x tongue front/back, y open/closed, z lips round | voices the tract |
 
 a new mode is a new `ding-N-name.json` and a line in `data/ding/modes`. a new program is a line in `data/ding/programs`.
+
+### Tract
+
+a live mouth, pink trombone style: a glottal pulse train through a tube of 44 short sections (16 cm, kelly-lochbaum), from the mf_follow module. it plays as long as `tract_level` is above 0, and it is live, unlike the vocaltractlab voice, which renders each answer first.
+
+| address | value |
+|---|---|
+| `/tract/tongue` | 0 back … 1 front |
+| `/tract/open` | 0 closed … 1 open |
+| `/tract/lips` | 0 spread … 1 round |
+| `/tract/level` | 0 silent … 1 |
+| `/tract/pitch` | hz, 180 to begin with |
+
+the tube moves to a new shape over 30 ms and the pitch glides, so a ring's 11 readings a second don't click. an open vowel at level 0.8 peaks near 0.3, a rounded one about 4 times quieter, and the output never goes past 0.5. tested headless: /a/ came out at 600, 1350, 3000 hz and /i/ at 300, 1800, 3450 hz, where the model says 619, 1397, 3028 and 241, 1745, 3416; /u/ has its energy below 1 khz.
+
+```sh
+python3 tools/osc_send.py /tract/tongue 0.9
+python3 tools/osc_send.py /tract/open 0.1
+python3 tools/osc_send.py /tract/level 0.6
+```
 
 ## Sources
 
@@ -193,6 +214,8 @@ a new mode is a new `ding-N-name.json` and a line in `data/ding/modes`. a new pr
 - LibRing, the ring's firmware and its Bluetooth data: https://github.com/mitmedialab/LibRing
 - mf_blelink, Bluetooth LE devices in MayaFlux (used by `ring_direct`): https://github.com/kdlydia/mf_blelink
 - bleak, Bluetooth LE in Python (used by `tools/ring_bridge.py`): https://github.com/hbldh/bleak
+- mf_follow, the glottal source and the vocal tract (`src/Tract.hpp`): https://github.com/kdlydia/mf_follow
+- Pink Trombone by Neil Thapen, which the tract follows: https://dood.al/pinktrombone/
 - KEMAR head-related responses (binaural answers): see the citation under "Binaural answers"
 
 ## Needs
@@ -200,6 +223,7 @@ a new mode is a new `ding-N-name.json` and a line in `data/ding/modes`. a new pr
 - `../nkoapp/vtl-build/libVocalTractLabApi.so` and `../nkoapp/VocalTractLab-dev` (see `nkoapp/README.md`). Set `-DVTL_ROOT=...` if nkoapp lives elsewhere.
 - `data/vtl/`: the trainer's shape library (`params.npy`, `tf.npy` and `df.npy`, taken out of `nkoapp/overtone/shape_library.npz`).
 - `data/tensors/`: model weights fetched by `Weave new --fetch-assets` (SwiftF0 for the pitch lane).
+- `community/mf_follow`: the mf_follow module, fetched with `Weave manage . mf_follow` (it is in the MayaFlux community registry) and listed in `community.cmake`.
 - `mayaflux.json`: mic input, one channel, named by device. MayaFlux otherwise takes the source with the highest PipeWire priority, which on this laptop is the empty headset jack.
 
 ## Building
@@ -222,6 +246,7 @@ cmake --build --preset release --parallel
 - `src/OscControl.hpp`, `data/osc.json`, `tools/osc_send.py`: OSC control of Nonsense. The handler runs on the network thread and only stores numbers; the worker reads them when it begins an answer.
 - `src/user_project.hpp`: Voiced, the karaoke answers, and live answering (`listen`, `Answerer`). Results made on other threads are posted and added on the frame: adding them from another thread crashed in the 7 Dec nightly (`ShaderFoundry::release_command`). Phrases are cut by `PhraseCatcher`, a processor on the mic buffer, not by Earshot: in the 7 Dec nightly (and develop up to 9 Dec), Earshot's audio side and frame side touch `BufferPipeline::m_operation_data` with no lock, which crashed after about 15 minutes.
 - `src/Sketch.hpp`: the sketch window, the pens' ink as points.
+- `src/Tract.hpp`: the live tract. One engine renders a block per cycle and both output channels take it, as the binaural engine does.
 - `tools/ding`, `data/ding/`: the text menu, the modes and the programs it starts.
 - `tools/ring_bridge.py`: a LibRing ring to OSC and a CSV log, in Python.
 - `src/ShapePicker.hpp`: the picker.

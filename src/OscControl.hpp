@@ -65,11 +65,12 @@ public:
      * then where the hand is (0..1), sent as /hand/x and /hand/y, which Tendencies reads,
      * then the grain spray's level (0 off), sent as /grains/level,
      * then a pen in the air (0..1, y down; pressure optional), sent as /pen/x and so on or routed
-     * from a ring: the air pen paints glyphs and grains with it.
+     * from a ring: the air pen paints glyphs and grains with it,
+     * then the live tract (0..1 each; level 0 is silent; pitch in Hz), sent as /tract/tongue and so on.
      */
-    static constexpr std::array<std::string_view, 18> k_settings { "rate", "rate_end", "jump", "hold", "pitch", "pressure", "glottis",
+    static constexpr std::array<std::string_view, 23> k_settings { "rate", "rate_end", "jump", "hold", "pitch", "pressure", "glottis",
         "buzz_pitch", "buzz_level", "buzz_glide", "space_azimuth", "space_elevation", "hand_x", "hand_y", "grains_level",
-        "pen_x", "pen_y", "pen_pressure" };
+        "pen_x", "pen_y", "pen_pressure", "tract_tongue", "tract_open", "tract_lips", "tract_level", "tract_pitch" };
     /** Glottis shapes by index, pressed to whispered, then the two hoarse ones. Names are taken too. */
     static constexpr std::array<std::string_view, 6> k_glottis { "pressed", "modal", "breathy", "whisper", "hoarse", "hoarse2" };
 
@@ -109,7 +110,7 @@ public:
                 receive(*state, msg.data.data(), msg.data.size(), 0);
             },
             "osc_control");
-        MF_PRINT("OSC on UDP port {}: /nonsense/{{rate, rate_end, jump, hold, pitch, pressure, glottis, release}}, /buzz/{{pitch, level, glide}}, /space/{{azimuth, elevation, replay}}, /hand/{{x, y}}, /glyph/pen, /grains/level, /pen/{{x, y, pressure}}, {} routes in {}",
+        MF_PRINT("OSC on UDP port {}: /nonsense/{{rate, rate_end, jump, hold, pitch, pressure, glottis, release}}, /buzz/{{pitch, level, glide}}, /space/{{azimuth, elevation, replay}}, /hand/{{x, y}}, /glyph/pen, /grains/level, /pen/{{x, y, pressure}}, /tract/{{tongue, open, lips, level, pitch}}, {} routes in {}",
             port, loaded ? loaded->routes.size() : 0, m_file.string());
     }
 
@@ -263,6 +264,8 @@ private:
             set(s, "grains_" + osc->address.substr(grains.size()), *osc, 0, nullptr);
         } else if (constexpr std::string_view pen { "/pen/" }; osc->address.starts_with(pen)) {
             set(s, "pen_" + osc->address.substr(pen.size()), *osc, 0, nullptr);
+        } else if (constexpr std::string_view tract { "/tract/" }; osc->address.starts_with(tract)) {
+            set(s, "tract_" + osc->address.substr(tract.size()), *osc, 0, nullptr);
         }
         if (const auto routes = s.routes.read()) {
             for (const auto& route : *routes) {
