@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""ding: start and stop the das-ding programs, and switch between the ding modes.
+
+    tools/ding
+
+keys
+    up / down     move
+    enter         start or stop the program under the cursor, or switch to the mode under it
+    1 .. 9        switch to that mode
+    d  r  g       start or stop das-ding, ring, grains
+    q             quit, stopping what ding started
+
+modes are the route files in data/ding (ding-N-name.json), described in data/ding/modes.
+switching copies one over data/osc.json, and das-ding takes it within a second.
+programs are listed in data/ding/programs. their output goes to ~/.cache/ding/<name>.log.
+"""
+
+import curses
+import os
+import shutil
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+DING = HERE / "data" / "ding"
+OSC = HERE / "data" / "osc.json"
+LOGS = Path.home() / ".cache" / "ding"
+INTEL_ICD = "/usr/share/vulkan/icd.d/intel_icd.json"
+
+
+def read_modes():
+    notes = {}
+    if (DING / "modes").exists():
+        for line in (DING / "modes").read_text().splitlines():
+            if line.strip() and not line.startswith("#"):
+                name, _, note = line.partition(" ")
+                notes[name] = note.strip()
+    modes = []
+    for path in sorted(DING.glob("ding-*.json"), key=lambda p: int(p.stem.split("-")[1])):
+        modes.append((path.stem, notes.get(path.stem, ""), path))
+    return modes
+
+
+def read_programs():
+    programs = []
+    for line in (DING / "programs").read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            name, folder, command = line.split(None, 2)
+            programs.append({"name": name, "dir": (HERE / folder).resolve(), "cmd": command, "proc": None})
+    return programs
+
+
+def environment():
+    env = dict(os.environ)
+    icd = env.get("VK_ICD_FILENAMES", "")
+    if icd and not Path(icd).exists() and Path(INTEL_ICD).exists():
+        env["VK_ICD_FILENAMES"] = INTEL_ICD  # /etc/environment names a file that is not there
+    return env
+
+
+def current_mode(modes):
+    try:
+        now = OSC.read_bytes()
+    except OSError:
+        return None
+    for name, _, path in modes:
+        if path.read_bytes() == now:
+            return name
+    return None
+
+
+def ring_bridge():
+    """The pid of a python ring bridge holding the ring, if one runs."""
+    found = subprocess.run(["pgrep", "-f", "ring_bridge.py"], capture_output=True, text=True).stdout.split()
+    return found[0] if found else None
+
+
+def running(program):
+    return program["proc"] is not None and program["proc"].poll() is None
+
+
+def start(program, env):
+    LOGS.mkdir(parents=True, exist_ok=True)
+    log = open(LOGS / f"{program['name']}.log", "w")
+    program["proc"] = subprocess.Popen(program["cmd"].split(), cwd=program["dir"], env=env,
+                                       stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def stop(program):
+    proc = program["proc"]
+    if proc is None or proc.poll() is not None:
+        program["proc"] = None
+        return
+    for sig, wait in ((signal.SIGINT, 6.0), (signal.SIGTERM, 3.0), (signal.SIGKILL, 1.0)):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            break
+        try:
+            proc.wait(timeout=wait)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    program["proc"] = None
+
+
+def draw(screen, programs, modes, cursor, mode, message):
+    screen.erase()
+    height, width = screen.getmaxyx()
+    put = lambda y, x, text, attr=0: screen.addnstr(y, x, text, max(0, width - x - 1), attr) if y < height - 1 else None
+    put(0, 1, "ding", curses.A_BOLD)
+    put(0, 7, "das-ding programs and modes")
+    row = 2
+    put(row, 1, "programs", curses.A_DIM)
+    row += 1
+    items = []
+    for program in programs:
+        on = running(program)
+        state = f"on   pid {program['proc'].pid}" if on else "off"
+        key = program["name"][0]
+        attr = curses.A_REVERSE if len(items) == cursor else 0
+        put(row, 1, f" {key}  {program['name']:<12} {state}", attr)
+        items.append(("program", program))
+        row += 1
+    bridge = ring_bridge()
+    if bridge:
+        put(row, 1, f"    the python ring bridge (pid {bridge}) holds the ring: ring stays off", curses.A_DIM)
+        row += 1
+    row += 1
+    put(row, 1, "modes", curses.A_DIM)
+    row += 1
+    for i, (name, note, _) in enumerate(modes, 1):
+        mark = "*" if name == mode else " "
+        attr = curses.A_REVERSE if len(items) == cursor else (curses.A_BOLD if name == mode else 0)
+        put(row, 1, f" {i}{mark} {name:<20} {note}", attr)
+        items.append(("mode", name))
+        row += 1
+    row += 1
+    put(row, 1, "enter start/stop or switch   1-9 mode   d r g programs   q quit", curses.A_DIM)
+    if message:
+        put(row + 1, 1, message)
+    screen.refresh()
+    return items
+
+
+def main(screen):
+    curses.curs_set(0)
+    screen.timeout(500)
+    env = environment()
+    programs = read_programs()
+    by_key = {p["name"][0]: p for p in programs}
+    cursor, message = 0, ""
+    while True:
+        modes = read_modes()
+        items = draw(screen, programs, modes, cursor, current_mode(modes), message)
+        key = screen.getch()
+        if key == -1:
+            continue
+        message = ""
+        if key in (ord("q"), 27):
+            break
+        if key in (curses.KEY_UP, ord("k")):
+            cursor = max(0, cursor - 1)
+        elif key in (curses.KEY_DOWN, ord("j")):
+            cursor = min(len(items) - 1, cursor + 1)
+        target = None
+        if key in (10, 13, curses.KEY_ENTER) and items:
+            target = items[cursor]
+        elif ord("1") <= key <= ord("9") and key - ord("1") < len(modes):
+            target = ("mode", modes[key - ord("1")][0])
+        elif chr(key) in by_key if 0 <= key < 256 else False:
+            target = ("program", by_key[chr(key)])
+        if target is None:
+            continue
+        kind, what = target
+        if kind == "mode":
+            path = next(p for n, _, p in modes if n == what)
+            shutil.copyfile(path, OSC)
+            message = f"{what} on"
+        elif running(what):
+            stop(what)
+            message = f"{what['name']} stopped"
+        elif what["name"] == "ring" and ring_bridge():
+            message = "the python ring bridge has the ring. stop it first"
+        elif not (what["dir"] / what["cmd"].split()[0]).exists():
+            message = f"{what['name']}: not built ({what['dir'] / what['cmd'].split()[0]})"
+        else:
+            start(what, env)
+            message = f"{what['name']} started, log in ~/.cache/ding/{what['name']}.log"
+    for program in programs:
+        stop(program)
+
+
+if __name__ == "__main__":
+    curses.wrapper(main)

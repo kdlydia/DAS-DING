@@ -78,9 +78,11 @@ using namespace MayaFlux::Journal;
 inline constexpr bool k_ladders_at_start = false;
 
 /**
- * Answers placed around the head for headphones (left on 0, right on 1), each copied into the binaural
- * engine. False plays them through a tap on their own Voiced lane, read where it lies, on both outputs:
- * no copy, and the tap can be looped, turned round or given a time map in Voiced, which a replay keeps.
+ * Answers always placed around the head for headphones (left on 0, right on 1), each copied into the
+ * binaural engine. False places them only while space_azimuth has a value (a route or /space/azimuth,
+ * as ding-4-space sets), and otherwise plays them through a tap on their own Voiced lane, read where it
+ * lies, on both outputs: no copy, and the tap can be looped, turned round or given a time map in Voiced,
+ * which a replay keeps.
  */
 inline constexpr bool k_binaural_answers = false;
 
@@ -526,6 +528,15 @@ inline void play_lane(Session& session, const std::shared_ptr<Yantra::Common::Au
 /** @brief The last answer again: through its tap, as edited in Voiced, or copied into the binaural engine. On the frame. */
 inline void replay(Session& session);
 
+/** @brief Whether answers go round the head: always with k_binaural_answers, else while a direction is set. */
+inline bool placed(const Session& session)
+{
+    if (!session.binaural) {
+        return false;
+    }
+    return k_binaural_answers || (session.osc && !std::isnan(session.osc->value(OscControl::index_of("space_azimuth"))));
+}
+
 /** @brief The samples of a lane, copied out for the binaural engine. */
 inline std::vector<double> samples_of(const Yantra::Common::AudioSource& source)
 {
@@ -558,7 +569,7 @@ inline void replay(Session& session)
     if (!session.last_answer) {
         return;
     }
-    if (k_binaural_answers) {
+    if (placed(session)) {
         play(session, samples_of(*session.last_answer));
     } else {
         play_lane(session, session.last_answer);
@@ -630,7 +641,7 @@ inline void tend(const std::shared_ptr<Session>& s)
         auto answer = s->voiced->add(to_stream(a.sung), std::format("phrase {} · {} · {}", n, a.character, first_words(a.record.spelled, 6)));
         s->last_answer = answer;
         s->keep(answer);
-        if (k_binaural_answers) {
+        if (placed(*s)) {
             play(*s, a.sung);
         } else {
             play_lane(*s, answer);
@@ -1039,9 +1050,7 @@ void compose()
 
     session->osc = std::make_shared<OscControl>(fs::path(MAYAFLUX_PROJECT_ROOT) / "data" / "osc.json", session->osc_pen);
     start_buzz(session);
-    if (k_binaural_answers) {
-        start_binaural(session);
-    }
+    start_binaural(session);
     start_grains(session);
     session->air = std::make_shared<AirPen>();
     start_pen(session);

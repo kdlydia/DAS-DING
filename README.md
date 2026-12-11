@@ -106,7 +106,7 @@ Answers play binaurally for headphones (AirPods included), placed around your he
 | `/space/elevation` | degrees: −40 below … 90 above |
 | `/space/replay` | play the last answer again (at start: the karaoke take's babble answer) |
 
-It follows a new direction over about 0.1 s and goes the shorter way round the head. Routes in `data/osc.json` can drive `space_azimuth` and `space_elevation` from the rings or the cube, for example the ring's tilt to azimuth. Straight ahead is as loud as plain playback, and the near ear at the side is up to 1.85× louder. Set `k_binaural_answers` in `src/user_project.hpp` to false for plain playback on speakers.
+It follows a new direction over about 0.1 s and goes the shorter way round the head. Routes in `data/osc.json` can drive `space_azimuth` and `space_elevation` from the rings or the cube, for example the ring's tilt to azimuth. Straight ahead is as loud as plain playback, and the near ear at the side is up to 1.85× louder. Answers go round the head while `space_azimuth` has a value (from a route, as `ding-4-space` sets, or `/space/azimuth`). Otherwise each plays through a tap on its own Voiced lane, read where it lies: loop it, turn it round or give it a time map in Voiced, and a replay keeps that. Set `k_binaural_answers` in `src/user_project.hpp` to true to place every answer.
 
 With AirPods: make them the default output before starting (MayaFlux takes the default output when it starts). Bluetooth adds roughly 0.2 s, fine for answers but too slow for the buzz. `mayaflux.json` keeps the laptop mic as input, so the AirPods stay in their good stereo mode. There's no head tracking on Linux.
 
@@ -166,25 +166,22 @@ The ring's OSC comes from either sender, one at a time (a ring takes one connect
 
 A short touch, under 0.35 s, is a tap: it plays the last answer again and draws nothing. A shake, a reading more than 0.6 g away from gravity, raises the tendencies' surprise, so the next answer jumps more and grains scatter wider. A glyph is sung higher the higher it sits on the page, one octave from bottom to top around 210 Hz.
 
-### Presets
+### ding
 
-`data/presets/` holds other route files. Copy one over `data/osc.json` and it applies within a second:
+`tools/ding` is a small text menu. it starts and stops the programs (das-ding, the ring, the grain space) and switches between the modes. keys: up/down and enter, 1-9 for a mode, d r g for the programs, q to quit, which stops what ding started.
 
-| Preset | Tilt | Touch |
+the modes are route files in `data/ding`, one line each in `data/ding/modes`. switching copies one over `data/osc.json`, which das-ding reads again within a second.
+
+| mode | tilt | touch |
 |---|---|---|
-| `paint` | moves the pen | pen down: grains while held, a glyph when let go |
-| `larynx` | the buzz's pitch, 110 to 330 Hz | voices the buzz |
-| `paint_larynx` | both of the above | both |
-| `space` | pen, and where the answers sound round the head | pen down |
-| `character` | how fast and how jumpy the next answer is | breathy |
-| `register` | the next answer's pitch (±12 semitones) and loudness | whisper |
+| `ding-1-paint` | moves the pen | pen down: grains while you move, a glyph when you let go |
+| `ding-2-larynx` | the buzz's pitch, 110 to 330 Hz | voices the buzz |
+| `ding-3-paint-larynx` | both of the above | both |
+| `ding-4-space` | pen, and where the answers sound round the head | pen down |
+| `ding-5-character` | how fast and how jumpy the next answer is | breathy |
+| `ding-6-register` | the next answer's pitch (±12 semitones) and loudness | whisper |
 
-Pen-down in the air:
-
-- With `pen_pressure` routed (a touch, a button, a squeeze), above 0.05 is down.
-- Without it, **fast = ink, slow = travel**: moving faster than 0.3 tablet widths a second starts a stroke, and 0.3 s slower than 0.15 lifts it. Move slowly to get to the next stroke's start. Faster strokes are louder. The thresholds are `k_air_on`, `k_air_off` and `k_air_still` in `src/user_project.hpp`.
-
-The tilt is smoothed over 0.1 s, and speed is measured between two smoothings (0.1 s and 0.3 s), so a ring's jitter doesn't read as drawing. Strokes drop the points where the pen came to rest before snapping to a glyph. Tested with tilt sent over OSC with ±0.02 g of jitter: all seven strokes came out right, and long jittery stillness drew nothing. Not yet tried with Cédric's real rings. `/pen/x`, `/pen/y` and `/pen/pressure` can also be sent directly.
+a new mode is a new `ding-N-name.json` and a line in `data/ding/modes`. a new program is a line in `data/ding/programs`.
 
 ## Sources
 
@@ -224,6 +221,9 @@ cmake --build --preset release --parallel
 - `src/Buzz.hpp`: the buzz, the default processor of one output buffer per channel; it marks its buffer empty while silent, so MayaFlux's channel mix (which averages its sources) doesn't count it.
 - `src/OscControl.hpp`, `data/osc.json`, `tools/osc_send.py`: OSC control of Nonsense. The handler runs on the network thread and only stores numbers; the worker reads them when it begins an answer.
 - `src/user_project.hpp`: Voiced, the karaoke answers, and live answering (`listen`, `Answerer`). Results made on other threads are posted and added on the frame: adding them from another thread crashed in the 7 Dec nightly (`ShaderFoundry::release_command`). Phrases are cut by `PhraseCatcher`, a processor on the mic buffer, not by Earshot: in the 7 Dec nightly (and develop up to 9 Dec), Earshot's audio side and frame side touch `BufferPipeline::m_operation_data` with no lock, which crashed after about 15 minutes.
+- `src/Sketch.hpp`: the sketch window, the pens' ink as points.
+- `tools/ding`, `data/ding/`: the text menu, the modes and the programs it starts.
+- `tools/ring_bridge.py`: a LibRing ring to OSC and a CSV log, in Python.
 - `src/ShapePicker.hpp`: the picker.
 - `src/Formants.hpp`: held note, pitch and formants.
 - `src/Vtl.hpp`, `src/vtl_voice.cpp`: VTL's own classes, one voice per core. The `.cpp` builds without MayaFlux's precompiled header, because VTL's headers open namespace std. Each voice makes its own tube, since `Synthesizer::add` keeps one in a static that voices running side by side would share.

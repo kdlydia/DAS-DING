@@ -1,0 +1,4 @@
+# name      folder (from vtl_voiced)   command
+das-ding    .                          ./build/vtl_voiced
+ring        ../ring_direct             ./build/ring_direct
+grains      ../grain_space             ./build/grain_space
